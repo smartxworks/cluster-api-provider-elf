@@ -18,13 +18,13 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	infrav1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
 )
 
 func TestGenerateRestartKubeletJobSetsExpectedCPUValue(t *testing.T) {
-	machine := &infrav1.ElfMachine{
+	machine := &capev1.ElfMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: "machine", Namespace: "default"},
-		Spec:       infrav1.ElfMachineSpec{NumCPUs: 8},
+		Spec:       capev1.ElfMachineSpec{NumCPUs: 8},
 	}
 
 	job := GenerateRestartKubeletJob(machine, "", "node")
