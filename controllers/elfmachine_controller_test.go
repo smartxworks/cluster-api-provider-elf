@@ -2264,7 +2264,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -3224,7 +3224,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -3293,7 +3293,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -3344,7 +3344,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -3893,7 +3893,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -3979,7 +3979,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()
@@ -4053,7 +4053,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			defer func() {
 				Expect(helpers.DeleteKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
 			}()
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 			defer func() {
 				Expect(testEnv.Delete(ctx, cluster)).To(Succeed())
 			}()

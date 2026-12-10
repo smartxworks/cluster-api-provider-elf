@@ -40,8 +40,7 @@ func (m *ElfMachineMutation) SetupWebhookWithManager(mgr ctrl.Manager) error {
 
 	hookServer := mgr.GetWebhookServer()
 	hookServer.Register("/mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachine", &webhook.Admission{Handler: m})
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(&capev1.ElfMachine{}).
+	return ctrl.NewWebhookManagedBy(mgr, &capev1.ElfMachine{}).
 		Complete()
 }
 

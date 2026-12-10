@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -113,6 +114,22 @@ func newSecretTestAPIServer(t *testing.T, secret *corev1.Secret) *httptest.Serve
 			}
 		case r.Method == http.MethodGet && isSecretCollection && r.URL.Query().Get("watch") == "true":
 			w.WriteHeader(http.StatusOK)
+			if r.URL.Query().Get("sendInitialEvents") == "true" {
+				// WatchList clients wait for this bookmark before marking the cache synced.
+				bookmark := metav1.WatchEvent{
+					Type: string(watch.Bookmark),
+					Object: runtime.RawExtension{Object: &corev1.Secret{
+						TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+						ObjectMeta: metav1.ObjectMeta{
+							ResourceVersion: "1",
+							Annotations:     map[string]string{metav1.InitialEventsAnnotationKey: "true"},
+						},
+					}},
+				}
+				if err := json.NewEncoder(w).Encode(bookmark); err != nil {
+					t.Errorf("failed to encode initial events bookmark: %v", err)
+				}
+			}
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}

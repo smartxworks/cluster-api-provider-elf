@@ -380,7 +380,7 @@ func (r *ElfMachineReconciler) reconcieVMNetworkDevices(ctx goctx.Context, machi
 
 	if len(vmNics) == 0 {
 		err := errors.Errorf("no network devices found for VM %s", service.GetTowerString(vm.Name))
-		r.Recorder.Eventf(machineCtx.ElfMachine, corev1.EventTypeWarning, "VMNetworkDevicesNotFound", "%s", err.Error())
+		r.Recorder.Eventf(machineCtx.ElfMachine, nil, corev1.EventTypeWarning, "VMNetworkDevicesNotFound", "ReconcileVMNetworkDevices", "%s", err.Error())
 		log.Error(err, "failed to get VM network devices.")
 
 		return false, nil

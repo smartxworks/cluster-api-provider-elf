@@ -31,7 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apitypes "k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
@@ -78,13 +78,14 @@ var ErrNodeNotFound = errors.New("cannot find node with matching ProviderID")
 //+kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machinedeployments;machinedeployments/status,verbs=get;list;watch
 //+kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines;machines/status,verbs=get;list;watch;patch
 //+kubebuilder:rbac:groups="",resources=events,verbs=get;list;watch;create;update;patch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // ElfMachineReconciler reconciles an ElfMachine object.
 type ElfMachineReconciler struct {
 	*context.ControllerManagerContext
 	NewVMService service.NewVMServiceFunc
 	ClusterCache clustercache.ClusterCache
-	Recorder     record.EventRecorder
+	Recorder     events.EventRecorder
 }
 
 // AddMachineControllerToManager adds the machine controller to the provided
@@ -100,7 +101,7 @@ func AddMachineControllerToManager(ctx goctx.Context, ctrlMgrCtx *context.Contro
 		ControllerManagerContext: ctrlMgrCtx,
 		NewVMService:             service.NewVMService,
 		ClusterCache:             clusterCache,
-		Recorder:                 mgr.GetEventRecorderFor("elfmachine-controller"),
+		Recorder:                 mgr.GetEventRecorder("elfmachine-controller"),
 	}
 	predicateLog := ctrl.LoggerFrom(ctx).WithValues("controller", "elfmachine")
 

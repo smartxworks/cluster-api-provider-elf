@@ -168,7 +168,7 @@ func NewTestEnvironment(ctx goctx.Context) *TestEnvironment {
 		KubeConfig: env.Config,
 	}
 	managerOpts.AddToManager = func(ctx goctx.Context, ctrlMgrCtx *context.ControllerManagerContext, mgr ctrlmgr.Manager) error {
-		mgr.GetWebhookServer().Register("/convert", conversion.NewWebhookHandler(mgr.GetScheme()))
+		mgr.GetWebhookServer().Register("/convert", conversion.NewWebhookHandler(mgr.GetScheme(), conversion.NewRegistry()))
 
 		apiVersionGetter := func(gk schema.GroupKind) (string, error) {
 			return getAPIVersionForGroupKind(ctx, mgr.GetClient(), gk)

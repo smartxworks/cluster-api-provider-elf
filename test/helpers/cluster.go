@@ -9,8 +9,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	capisecret "sigs.k8s.io/cluster-api/util/secret"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -86,7 +88,7 @@ func NewKubeConfigSecret(testEnv *TestEnvironment, namespace, clusterName string
 	}, nil
 }
 
-func EnsureClusterForClusterCacheTest(ctx goctx.Context, testEnv *TestEnvironment, cluster *capiv1.Cluster) error {
+func EnsureClusterForClusterCacheTest(ctx goctx.Context, testEnv *TestEnvironment, cluster *capiv1.Cluster, clusterCache clustercache.ClusterCache) error {
 	clusterCopy := cluster.DeepCopy()
 	clusterCopy.ResourceVersion = ""
 	if err := testEnv.CreateAndWait(ctx, clusterCopy); err != nil {
@@ -108,6 +110,8 @@ func EnsureClusterForClusterCacheTest(ctx goctx.Context, testEnv *TestEnvironmen
 	if err := testEnv.Status().Patch(ctx, clusterCopy, patch); err != nil {
 		return err
 	}
-	time.Sleep(200 * time.Millisecond) // wait for clusterCache accessor
-	return nil
+	return wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 10*time.Second, true, func(ctx goctx.Context) (bool, error) {
+		_, err := clusterCache.GetClient(ctx, client.ObjectKeyFromObject(cluster))
+		return err == nil, nil
+	})
 }
