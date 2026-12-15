@@ -87,7 +87,7 @@ linters:
           alias: capiv1beta1
         - pkg: sigs.k8s.io/cluster-api/api/core/v1beta2
           alias: capiv1
-        - pkg: sigs.k8s.io/cluster-api/errors
+        - pkg: sigs.k8s.io/cluster-api/api/deprecated/errors
           alias: capierrors
         - pkg: sigs.k8s.io/cluster-api/util
           alias: capiutil
@@ -157,7 +157,7 @@ linters:
         text: cyclomatic complexity
       - linters:
           - staticcheck
-        text: 'SA1019: "sigs.k8s.io/cluster-api/errors" is deprecated:'
+        text: 'SA1019: "sigs.k8s.io/cluster-api/api/deprecated/errors" is deprecated:'
       - linters:
           - staticcheck
         text: 'SA1019: "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta1" is deprecated:'
