@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/scheme"
 )
 
+//nolint:staticcheck // The external Host Agent API still exposes controller-runtime's scheme.Builder.
 func InitHostAgentAPIGroup(groupVersion *schema.GroupVersion, schemeBuilder *scheme.Builder) {
 	hostAgentAPIGroup := os.Getenv("HOST_CONFIG_AGENT_API_GROUP")
 	if hostAgentAPIGroup != "" {

@@ -464,7 +464,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 		BeforeEach(func() {
 			elfMachine.Spec.GPUDevices = append(elfMachine.Spec.GPUDevices, capev1.GPUPassthroughDeviceSpec{Model: gpuModel, Count: 1})
 			Expect(helpers.CreateKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
-			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster)).To(Succeed())
+			Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
 		})
 
 		AfterEach(func() {

@@ -28,7 +28,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
@@ -711,7 +711,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 			// nil vmNics.
 			mockVMService.EXPECT().GetVMNics(*vm.ID).Return(nil, nil)
-			eventRecorder := record.NewFakeRecorder(2)
+			eventRecorder := events.NewFakeRecorder(2)
 			reconciler := &ElfMachineReconciler{
 				ControllerManagerContext: ctrlMgrCtx,
 				NewVMService:             mockNewVMService,
@@ -730,7 +730,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			// empty (non-nil) vmNics.
 			logBuffer.Reset()
 			mockVMService.EXPECT().GetVMNics(*vm.ID).Return([]*models.VMNic{}, nil)
-			eventRecorder = record.NewFakeRecorder(2)
+			eventRecorder = events.NewFakeRecorder(2)
 			reconciler = &ElfMachineReconciler{
 				ControllerManagerContext: ctrlMgrCtx,
 				NewVMService:             mockNewVMService,

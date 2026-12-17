@@ -17,7 +17,7 @@ limitations under the License.
 package errors
 
 import (
-	capierrors "sigs.k8s.io/cluster-api/errors"
+	capierrors "sigs.k8s.io/cluster-api/api/deprecated/errors"
 )
 
 const (

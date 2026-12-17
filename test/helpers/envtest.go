@@ -50,11 +50,13 @@ import (
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	kcpwebhooks "sigs.k8s.io/cluster-api/controlplane/kubeadm/webhooks"
+	kcpwebhooks "sigs.k8s.io/cluster-api/controlplane/kubeadm/webhooks/admission"
+	kcpconversion "sigs.k8s.io/cluster-api/controlplane/kubeadm/webhooks/conversion"
+	capiwebhooks "sigs.k8s.io/cluster-api/core/webhooks/admission"
+	capiconversion "sigs.k8s.io/cluster-api/core/webhooks/conversion"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	capicontract "sigs.k8s.io/cluster-api/util/contract"
 	"sigs.k8s.io/cluster-api/util/patch"
-	capiwebhooks "sigs.k8s.io/cluster-api/webhooks"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -133,6 +135,10 @@ func NewTestEnvironment(ctx goctx.Context) *TestEnvironment {
 		ErrorIfCRDPathMissing: true,
 		CRDDirectoryPaths:     crdPaths,
 		Scheme:                scheme,
+		WebhookInstallOptions: envtest.WebhookInstallOptions{
+			// CAPI converters are registered with the manager instead of API types.
+			IgnoreSchemeConvertible: true,
+		},
 	}
 
 	if _, err := env.Start(); err != nil {
@@ -168,18 +174,16 @@ func NewTestEnvironment(ctx goctx.Context) *TestEnvironment {
 		KubeConfig: env.Config,
 	}
 	managerOpts.AddToManager = func(ctx goctx.Context, ctrlMgrCtx *context.ControllerManagerContext, mgr ctrlmgr.Manager) error {
-		mgr.GetWebhookServer().Register("/convert", conversion.NewWebhookHandler(mgr.GetScheme()))
+		mgr.GetWebhookServer().Register("/convert", conversion.NewWebhookHandler(mgr.GetScheme(), mgr.GetConverterRegistry()))
 
-		apiVersionGetter := func(gk schema.GroupKind) (string, error) {
+		apiVersionGetter := func(ctx goctx.Context, gk schema.GroupKind) (string, error) {
 			return getAPIVersionForGroupKind(ctx, mgr.GetClient(), gk)
 		}
 		// CAPI's v1beta1 conversion implementations need to know the storage
-		// version when converting contract references. The production manager
-		// configures these getters before registering webhooks; envtest must do
-		// the same or every conversion request fails with "apiVersionGetter not
-		// set".
-		capiv1beta1.SetAPIVersionGetter(apiVersionGetter)
-		controlplanev1beta1.SetAPIVersionGetter(apiVersionGetter)
+		// version when converting contract references. Configure the getters
+		// before registering the conversion webhooks.
+		capiconversion.SetAPIVersionGetter(apiVersionGetter)
+		kcpconversion.SetAPIVersionGetter(apiVersionGetter)
 
 		if err := (&capiwebhooks.Cluster{Client: mgr.GetClient()}).SetupWebhookWithManager(mgr); err != nil {
 			return err
@@ -411,7 +415,7 @@ func CreateKubeconfig(cfg *rest.Config, clusterName string) (string, error) {
 }
 
 func getFilePathToCAPICRDs() []string {
-	packageName := "sigs.k8s.io/cluster-api"
+	packageName := "sigs.k8s.io/cluster-api/util"
 	packageConfig := &packages.Config{
 		Mode: packages.NeedModule,
 	}
@@ -424,7 +428,7 @@ func getFilePathToCAPICRDs() []string {
 	pkg := pkgs[0]
 
 	paths := []string{
-		filepath.Join(pkg.Module.Dir, "config", "crd", "bases"),
+		filepath.Join(pkg.Module.Dir, "core", "config", "crd", "bases"),
 		filepath.Join(pkg.Module.Dir, "controlplane", "kubeadm", "config", "crd", "bases"),
 	}
 

@@ -31,17 +31,17 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apitypes "k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	"sigs.k8s.io/cluster-api/api/core/v1beta2/index"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	capiutil "sigs.k8s.io/cluster-api/util"
 	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/cluster-api/util/deprecated/v1beta1/patch"
+	"sigs.k8s.io/cluster-api/util/index"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -78,13 +78,14 @@ var ErrNodeNotFound = errors.New("cannot find node with matching ProviderID")
 //+kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machinedeployments;machinedeployments/status,verbs=get;list;watch
 //+kubebuilder:rbac:groups=cluster.x-k8s.io,resources=machines;machines/status,verbs=get;list;watch;patch
 //+kubebuilder:rbac:groups="",resources=events,verbs=get;list;watch;create;update;patch
+//+kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 
 // ElfMachineReconciler reconciles an ElfMachine object.
 type ElfMachineReconciler struct {
 	*context.ControllerManagerContext
 	NewVMService service.NewVMServiceFunc
 	ClusterCache clustercache.ClusterCache
-	Recorder     record.EventRecorder
+	Recorder     events.EventRecorder
 }
 
 // AddMachineControllerToManager adds the machine controller to the provided
@@ -100,7 +101,7 @@ func AddMachineControllerToManager(ctx goctx.Context, ctrlMgrCtx *context.Contro
 		ControllerManagerContext: ctrlMgrCtx,
 		NewVMService:             service.NewVMService,
 		ClusterCache:             clusterCache,
-		Recorder:                 mgr.GetEventRecorderFor("elfmachine-controller"),
+		Recorder:                 mgr.GetEventRecorder("elfmachine-controller"),
 	}
 	predicateLog := ctrl.LoggerFrom(ctx).WithValues("controller", "elfmachine")
 

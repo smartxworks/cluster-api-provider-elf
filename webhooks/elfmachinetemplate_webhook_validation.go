@@ -21,11 +21,8 @@ import (
 	"fmt"
 	"reflect"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
@@ -43,8 +40,7 @@ const (
 )
 
 func (v *ElfMachineTemplateValidator) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(&capev1.ElfMachineTemplate{}).
+	return ctrl.NewWebhookManagedBy(mgr, &capev1.ElfMachineTemplate{}).
 		WithValidator(v).
 		Complete()
 }
@@ -54,15 +50,10 @@ func (v *ElfMachineTemplateValidator) SetupWebhookWithManager(mgr ctrl.Manager) 
 // ElfMachineTemplateValidator implements a validation webhook for ElfMachineTemplate.
 type ElfMachineTemplateValidator struct{}
 
-var _ webhook.CustomValidator = &ElfMachineTemplateValidator{}
+var _ admission.Validator[*capev1.ElfMachineTemplate] = &ElfMachineTemplateValidator{}
 
-// ValidateCreate implements webhook.Validator so a webhook will be registered for the type.
-func (v *ElfMachineTemplateValidator) ValidateCreate(ctx goctx.Context, obj runtime.Object) (admission.Warnings, error) {
-	elfMachineTemplate, ok := obj.(*capev1.ElfMachineTemplate)
-	if !ok {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("expected an ElfMachineTemplate but got a %T", obj))
-	}
-
+// ValidateCreate implements admission.Validator so a webhook will be registered for the type.
+func (v *ElfMachineTemplateValidator) ValidateCreate(ctx goctx.Context, elfMachineTemplate *capev1.ElfMachineTemplate) (admission.Warnings, error) {
 	var allErrs field.ErrorList
 	if elfMachineTemplate.Spec.Template.Spec.DiskGiB < 0 {
 		allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "template", "spec", "diskGiB"), elfMachineTemplate.Spec.Template.Spec.DiskGiB, diskCapacityCannotLessThanZeroMsg))
@@ -83,17 +74,8 @@ func (v *ElfMachineTemplateValidator) ValidateCreate(ctx goctx.Context, obj runt
 	return nil, aggregateObjErrors(elfMachineTemplate.GroupVersionKind().GroupKind(), elfMachineTemplate.Name, allErrs)
 }
 
-// ValidateUpdate implements webhook.Validator so a webhook will be registered for the type.
-func (v *ElfMachineTemplateValidator) ValidateUpdate(ctx goctx.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	oldElfMachineTemplate, ok := oldObj.(*capev1.ElfMachineTemplate) //nolint:forcetypeassert
-	if !ok {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("expected an ElfMachineTemplate but got a %T", oldObj))
-	}
-	elfMachineTemplate, ok := newObj.(*capev1.ElfMachineTemplate) //nolint:forcetypeassert
-	if !ok {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("expected an ElfMachineTemplate but got a %T", newObj))
-	}
-
+// ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
+func (v *ElfMachineTemplateValidator) ValidateUpdate(ctx goctx.Context, oldElfMachineTemplate, elfMachineTemplate *capev1.ElfMachineTemplate) (admission.Warnings, error) {
 	var allErrs field.ErrorList
 
 	if err := v.validateNetwork(&elfMachineTemplate.Spec.Template.Spec.Network, &oldElfMachineTemplate.Spec.Template.Spec.Network); err != nil {
@@ -103,8 +85,8 @@ func (v *ElfMachineTemplateValidator) ValidateUpdate(ctx goctx.Context, oldObj, 
 	return nil, aggregateObjErrors(elfMachineTemplate.GroupVersionKind().GroupKind(), elfMachineTemplate.Name, allErrs)
 }
 
-// ValidateDelete implements webhook.Validator so a webhook will be registered for the type.
-func (v *ElfMachineTemplateValidator) ValidateDelete(ctx goctx.Context, obj runtime.Object) (admission.Warnings, error) {
+// ValidateDelete implements admission.Validator so a webhook will be registered for the type.
+func (v *ElfMachineTemplateValidator) ValidateDelete(ctx goctx.Context, obj *capev1.ElfMachineTemplate) (admission.Warnings, error) {
 	return nil, nil
 }
 

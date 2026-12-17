@@ -24,8 +24,8 @@ import (
 )
 
 var _ = Describe("Machines rollout using CAPI rollout test", func() {
-	capie2e.MachineDeploymentRolloutSpec(context.TODO(), func() capie2e.MachineDeploymentRolloutSpecInput {
-		return capie2e.MachineDeploymentRolloutSpecInput{
+	capie2e.KCPAndMachineDeploymentRolloutSpec(context.TODO(), func() capie2e.KCPAndMachineDeploymentRolloutSpecInput {
+		return capie2e.KCPAndMachineDeploymentRolloutSpecInput{
 			E2EConfig:             e2eConfig,
 			ClusterctlConfigPath:  clusterctlConfigPath,
 			BootstrapClusterProxy: bootstrapClusterProxy,
