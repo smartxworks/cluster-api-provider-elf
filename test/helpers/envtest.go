@@ -66,11 +66,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/conversion"
 	"sigs.k8s.io/yaml"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/manager"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/util/capi/kubeconfig"
-	"github.com/smartxworks/cluster-api-provider-elf/webhooks"
+	webhooksv1beta1 "github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta1"
+	webhooksv1 "github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta2"
 )
 
 func init() {
@@ -99,6 +101,7 @@ func init() {
 	utilruntime.Must(capiv1.AddToScheme(scheme))
 	utilruntime.Must(controlplanev1beta1.AddToScheme(scheme))
 	utilruntime.Must(controlplanev1.AddToScheme(scheme))
+	utilruntime.Must(capev1beta1.AddToScheme(scheme))
 	utilruntime.Must(capev1.AddToScheme(scheme))
 
 	// Get the root of the current file to use in CRD paths.
@@ -210,27 +213,39 @@ func NewTestEnvironment(ctx goctx.Context) *TestEnvironment {
 			return err
 		}
 
-		if err := (&webhooks.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
+		if err := (&webhooksv1beta1.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
 			return err
 		}
 
-		if err := (&webhooks.ElfMachineValidator{
+		if err := (&webhooksv1beta1.ElfMachineValidator{
 			Client: mgr.GetClient(),
 		}).SetupWebhookWithManager(mgr); err != nil {
 			return err
 		}
 
-		if err := (&webhooks.ElfMachineMutation{
+		if err := (&webhooksv1beta1.ElfMachineMutation{
 			Client: mgr.GetClient(),
 			Logger: mgr.GetLogger().WithName("ElfMachineMutation"),
 		}).SetupWebhookWithManager(mgr); err != nil {
 			return err
 		}
 
-		if err := (&webhooks.ElfMachineTemplateMutation{
+		if err := (&webhooksv1beta1.ElfMachineTemplateMutation{
 			Client: mgr.GetClient(),
 			Logger: mgr.GetLogger().WithName("ElfMachineTemplateMutation"),
 		}).SetupWebhookWithManager(mgr); err != nil {
+			return err
+		}
+		if err := (&webhooksv1.ElfMachineValidator{Client: mgr.GetClient()}).SetupWebhookWithManager(mgr); err != nil {
+			return err
+		}
+		if err := (&webhooksv1.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
+			return err
+		}
+		if err := (&webhooksv1.ElfMachineMutation{Client: mgr.GetClient()}).SetupWebhookWithManager(mgr); err != nil {
+			return err
+		}
+		if err := (&webhooksv1.ElfMachineTemplateMutation{}).SetupWebhookWithManager(mgr); err != nil {
 			return err
 		}
 

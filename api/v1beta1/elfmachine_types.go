@@ -132,6 +132,10 @@ type ElfMachineStatus struct {
 	// +optional
 	Conditions capiv1beta1.Conditions `json:"conditions,omitempty"`
 
+	// V1Beta2 contains fields introduced in the v1beta2 API.
+	// +optional
+	V1Beta2 *ElfMachineV1Beta2Status `json:"v1beta2,omitempty"`
+
 	// Addresses contains the Elf instance associated addresses.
 	Addresses []capiv1beta1.MachineAddress `json:"addresses,omitempty"`
 
@@ -232,6 +236,13 @@ type ElfMachineStatus struct {
 	// DataStore is the status of the datastore used by the VM.
 	// +optional
 	DataStore DataStoreStatus `json:"dataStore,omitempty"`
+}
+
+// ElfMachineV1Beta2Status contains fields introduced in the v1beta2 API.
+type ElfMachineV1Beta2Status struct {
+	// Conditions defines current service state of the ElfMachine.
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 //+kubebuilder:object:root=true

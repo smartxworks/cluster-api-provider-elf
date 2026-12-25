@@ -21,12 +21,11 @@ import (
 	"fmt"
 
 	"github.com/smartxworks/cloudtower-go-sdk/v2/models"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	capiutil "sigs.k8s.io/cluster-api/util"
-	"sigs.k8s.io/cluster-api/util/deprecated/v1beta1/patch"
+	"sigs.k8s.io/cluster-api/util/patch"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 )
 
@@ -52,8 +51,9 @@ func (c *MachineContext) String() string {
 // Patch updates the object and its status on the API server.
 func (c *MachineContext) Patch(ctx goctx.Context) error {
 	return c.PatchHelper.Patch(ctx, c.ElfMachine,
-		patch.WithOwnedConditions{Conditions: []capiv1beta1.ConditionType{
-			capiv1beta1.ReadyCondition,
+		patch.WithOwnedConditions{Conditions: []string{
+			string(capiv1.ReadyCondition),
+			capev1.FailedCondition,
 			capev1.TowerAvailableCondition,
 			capev1.VMProvisionedCondition,
 			capev1.ResourcesHotUpdatedCondition,

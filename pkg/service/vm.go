@@ -41,7 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/cloudtower"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	annotationsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/annotations"
@@ -105,25 +105,27 @@ type VMService interface {
 	GetVMGPUAllocationInfo(id string) (*models.VMGpuInfo, error)
 }
 
-type NewVMServiceFunc func(ctx goctx.Context, k8sClient client.Client, tower capev1.Tower, logger logr.Logger) (VMService, error)
+type NewVMServiceFunc func(ctx goctx.Context, k8sClient client.Client, cloud capev1.Cloud, logger logr.Logger) (VMService, error)
 
-func NewVMService(ctx goctx.Context, k8sClient client.Client, tower capev1.Tower, logger logr.Logger) (VMService, error) {
-	var (
-		towerClient *towerclient.Cloudtower
-		towerConfig capev1.TowerClientConfig
-		err         error
-	)
-	if tower.SecretRef != nil {
-		towerClient, towerConfig, err = cloudtower.NewTowerClientAndConfig(ctx, k8sClient, tower.SecretKey())
-	} else {
-		towerConfig = tower.TowerClientConfig
-		towerClient, err = cloudtower.NewTowerClientWithConfig(ctx, towerConfig)
-	}
+func NewVMService(ctx goctx.Context, k8sClient client.Client, cloud capev1.Cloud, logger logr.Logger) (VMService, error) {
+	towerClient, towerConfig, err := cloudtower.NewTowerClientAndConfig(ctx, k8sClient, cloud.SecretKey())
 	if err != nil {
 		return nil, err
 	}
 
 	return &TowerVMService{Client: towerClient, TowerServer: towerConfig.Server, Logger: logger}, nil
+}
+
+// NewVMServiceWithConfig creates a VM service from an explicit client config.
+// It is used by direct clients such as the e2e session, while reconciled
+// resources always resolve their config from Cloud.SecretRef.
+func NewVMServiceWithConfig(ctx goctx.Context, clientConfig capev1.TowerClientConfig, logger logr.Logger) (VMService, error) {
+	towerClient, err := cloudtower.NewTowerClientWithConfig(ctx, clientConfig)
+	if err != nil {
+		return nil, err
+	}
+
+	return &TowerVMService{Client: towerClient, TowerServer: clientConfig.Server, Logger: logger}, nil
 }
 
 type TowerVMService struct {

@@ -21,7 +21,7 @@ import (
 
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 )
 

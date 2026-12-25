@@ -106,7 +106,15 @@ linters:
         - pkg: sigs.k8s.io/cluster-api/test/e2e
           alias: capie2e
         - pkg: github.com/smartxworks/cluster-api-provider-elf/api/v1beta1
+          alias: capev1beta1
+        - pkg: github.com/smartxworks/cluster-api-provider-elf/api/v1beta2
           alias: capev1
+        - pkg: github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions
+          alias: capeconditions
+        - pkg: github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta1
+          alias: webhooksv1beta1
+        - pkg: github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta2
+          alias: webhooksv1
       no-unaliased: true
     revive:
       severity: warning

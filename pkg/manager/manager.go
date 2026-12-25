@@ -29,7 +29,8 @@ import (
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/product"
 )
@@ -52,6 +53,7 @@ func New(ctx goctx.Context, opts Options) (Manager, error) {
 	utilruntime.Must(capiv1.AddToScheme(opts.Scheme))
 	utilruntime.Must(bootstrapv1.AddToScheme(opts.Scheme))
 	utilruntime.Must(controlplanev1.AddToScheme(opts.Scheme))
+	utilruntime.Must(capev1beta1.AddToScheme(opts.Scheme))
 	utilruntime.Must(capev1.AddToScheme(opts.Scheme))
 	product.InitHostAgentAPIGroup(&agentv1.GroupVersion, agentv1.SchemeBuilder)
 	utilruntime.Must(agentv1.AddToScheme(opts.Scheme))

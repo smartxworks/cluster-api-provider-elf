@@ -35,15 +35,16 @@ import (
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/controllers/remote"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/manager"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	"github.com/smartxworks/cluster-api-provider-elf/test/helpers"
 )
 
@@ -92,6 +93,7 @@ func setup() {
 		panic(errors.Wrapf(err, "Error setting alsologtostderr flag"))
 	}
 
+	utilruntime.Must(capev1beta1.AddToScheme(cgscheme.Scheme))
 	utilruntime.Must(capev1.AddToScheme(cgscheme.Scheme))
 	utilruntime.Must(capiv1beta1.AddToScheme(cgscheme.Scheme))
 	utilruntime.Must(capiv1.AddToScheme(cgscheme.Scheme))
@@ -176,20 +178,18 @@ func newMachineContext(
 }
 
 type conditionAssertion struct {
-	conditionType capiv1beta1.ConditionType
-	status        corev1.ConditionStatus
-	severity      capiv1beta1.ConditionSeverity
+	conditionType string
+	status        metav1.ConditionStatus
 	reason        string
 }
 
-func expectConditions(getter conditionsv1beta1.Getter, expected []conditionAssertion) {
+func expectConditions(getter capeconditions.Getter, expected []conditionAssertion) {
 	Expect(len(getter.GetConditions())).To(BeNumerically(">=", len(expected)), "number of conditions")
 	for _, c := range expected {
-		actual := conditionsv1beta1.Get(getter, c.conditionType)
+		actual := capeconditions.Get(getter, c.conditionType)
 		Expect(actual).To(Not(BeNil()))
 		Expect(actual.Type).To(Equal(c.conditionType))
 		Expect(actual.Status).To(Equal(c.status))
-		Expect(actual.Severity).To(Equal(c.severity))
 		Expect(actual.Reason).To(Equal(c.reason))
 	}
 }

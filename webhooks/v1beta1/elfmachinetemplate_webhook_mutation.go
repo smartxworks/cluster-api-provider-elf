@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package webhooks
+package v1beta1
 
 import (
 	goctx "context"
@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
 )
 
 const (
@@ -43,12 +43,12 @@ func (m *ElfMachineTemplateMutation) SetupWebhookWithManager(mgr ctrl.Manager) e
 
 	hookServer := mgr.GetWebhookServer()
 	hookServer.Register("/mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate", &webhook.Admission{Handler: m})
-	return ctrl.NewWebhookManagedBy(mgr, &capev1.ElfMachineTemplate{}).
+	return ctrl.NewWebhookManagedBy(mgr, &capev1beta1.ElfMachineTemplate{}).
 		Complete()
 }
 
 //+kubebuilder:object:generate=false
-//+kubebuilder:webhook:verbs=create;update,path=/mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate,mutating=true,failurePolicy=fail,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachinetemplates,versions=v1beta1,name=mutation.elfmachinetemplate.infrastructure.x-k8s.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:verbs=create;update,path=/mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate,mutating=true,failurePolicy=fail,matchPolicy=Exact,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachinetemplates,versions=v1beta1,name=mutation.elfmachinetemplate.infrastructure.x-k8s.io,admissionReviewVersions=v1
 
 type ElfMachineTemplateMutation struct {
 	client.Client
@@ -57,7 +57,7 @@ type ElfMachineTemplateMutation struct {
 }
 
 func (m *ElfMachineTemplateMutation) Handle(ctx goctx.Context, request admission.Request) admission.Response {
-	var elfMachineTemplate capev1.ElfMachineTemplate
+	var elfMachineTemplate capev1beta1.ElfMachineTemplate
 	if err := m.decoder.Decode(request, &elfMachineTemplate); err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
 	}

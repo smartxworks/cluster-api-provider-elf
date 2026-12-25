@@ -24,12 +24,15 @@ import (
 	"github.com/pkg/errors"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kerrors "k8s.io/apimachinery/pkg/util/errors"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/klog/v2"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
+	"k8s.io/utils/ptr"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	capiutil "sigs.k8s.io/cluster-api/util"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
-	"sigs.k8s.io/cluster-api/util/deprecated/v1beta1/patch"
+	"sigs.k8s.io/cluster-api/util/finalizers"
+	"sigs.k8s.io/cluster-api/util/patch"
+	"sigs.k8s.io/cluster-api/util/paused"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -42,13 +45,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/util"
 	capieutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/capi"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	machineutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/machine"
 )
 
@@ -122,18 +126,23 @@ func (r *ElfClusterReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (_
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	if cluster == nil {
-		log.Info("Waiting for Cluster Controller to set OwnerRef on ElfCluster")
-
-		return reconcile.Result{}, nil
+	if cluster != nil {
+		log = log.WithValues("Cluster", klog.KObj(cluster))
+		ctx = ctrl.LoggerInto(ctx, log)
 	}
-	log = log.WithValues("Cluster", klog.KObj(cluster))
-	ctx = ctrl.LoggerInto(ctx, log)
 
-	if capieutil.IsPaused(cluster, &elfCluster) {
-		log.V(4).Info("ElfCluster linked to a cluster that is paused")
+	finalizerAdded, err := finalizers.EnsureFinalizer(ctx, r.Client, &elfCluster, capev1.ClusterFinalizer)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if finalizerAdded {
+		log.Info("Added finalizer to ElfCluster", "finalizer", capev1.ClusterFinalizer)
 
-		return reconcile.Result{}, nil
+		return reconcile.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, nil
+	}
+
+	if isPaused, requeue, err := paused.EnsurePausedCondition(ctx, r.Client, cluster, &elfCluster); err != nil || isPaused || requeue {
+		return reconcile.Result{}, err
 	}
 
 	// Create the patch helper.
@@ -149,43 +158,48 @@ func (r *ElfClusterReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (_
 		PatchHelper: patchHelper,
 	}
 
-	// If ElfCluster is being deleting and ForceDeleteCluster flag is set, skip creating the VMService object,
-	// because Tower server may be out of service. So we can force delete ElfCluster.
-	if elfCluster.DeletionTimestamp.IsZero() || !elfCluster.HasForceDeleteCluster() {
-		vmService, err := r.NewVMService(ctx, r.Client, elfCluster.GetTower(), log)
-		if err != nil {
-			conditionsv1beta1.MarkFalse(&elfCluster, capev1.TowerAvailableCondition, capev1.TowerUnreachableReason, capiv1beta1.ConditionSeverityError, "%s", err.Error())
-
-			return reconcile.Result{}, err
-		}
-		conditionsv1beta1.MarkTrue(&elfCluster, capev1.TowerAvailableCondition)
-
-		clusterCtx.VMService = vmService
-	}
-
 	// Always issue a patch when exiting this function so changes to the
 	// resource are patched back to the API server.
 	defer func() {
-		// always update the readyCondition.
-		conditionsv1beta1.SetSummary(clusterCtx.ElfCluster,
-			conditionsv1beta1.WithConditions(
+		if err := capeconditions.SetReadyCondition(&elfCluster,
+			capeconditions.ForConditionTypes{
 				capev1.ControlPlaneEndpointReadyCondition,
 				capev1.TowerAvailableCondition,
-			),
-		)
+			},
+		); err != nil {
+			reterr = kerrors.NewAggregate([]error{reterr, errors.Wrap(err, "failed to set Ready condition")})
+		}
 
 		if err := clusterCtx.Patch(ctx); err != nil {
-			if reterr == nil {
-				reterr = err
-			}
+			reterr = kerrors.NewAggregate([]error{reterr, err})
 
 			clusterCtx.Logger.Error(err, "patch failed", "elfCluster", clusterCtx.String())
 		}
 	}()
 
+	// Force deletion must work even when Tower is unreachable.
+	if elfCluster.DeletionTimestamp.IsZero() || !elfCluster.HasForceDeleteCluster() {
+		vmService, err := r.NewVMService(ctx, r.Client, elfCluster.GetCloud(), log)
+		if err != nil {
+			capeconditions.SetFalse(&elfCluster, capev1.TowerAvailableCondition,
+				capev1.TowerUnreachableReason, err.Error())
+
+			return reconcile.Result{}, err
+		}
+		capeconditions.SetTrue(&elfCluster, capev1.TowerAvailableCondition, capev1.TowerAvailableReason)
+
+		clusterCtx.VMService = vmService
+	}
+
 	// Handle deleted clusters
 	if !elfCluster.DeletionTimestamp.IsZero() {
 		return r.reconcileDelete(ctx, clusterCtx)
+	}
+
+	if cluster == nil {
+		log.Info("Waiting for Cluster Controller to set OwnerRef on ElfCluster")
+
+		return reconcile.Result{}, nil
 	}
 
 	// Handle non-deleted clusters
@@ -286,33 +300,30 @@ func (r *ElfClusterReconciler) cleanOrphanLabels(ctx goctx.Context, clusterCtx *
 	log := ctrl.LoggerFrom(ctx)
 
 	// Locking ensures that only one coroutine cleans at the same time
-	if ok := acquireLockForGCTowerLabels(clusterCtx.ElfCluster.Spec.Tower.String()); ok {
-		defer releaseLockForForGCTowerLabels(clusterCtx.ElfCluster.Spec.Tower.String())
+	if ok := acquireLockForGCTowerLabels(clusterCtx.ElfCluster.Spec.Cloud.String()); ok {
+		defer releaseLockForForGCTowerLabels(clusterCtx.ElfCluster.Spec.Cloud.String())
 	} else {
 		return
 	}
 
-	log.V(1).Info(fmt.Sprintf("Cleaning orphan labels in Tower %s created by CAPE", clusterCtx.ElfCluster.Spec.Tower.String()))
+	log.V(1).Info(fmt.Sprintf("Cleaning orphan labels in Tower %s created by CAPE", clusterCtx.ElfCluster.Spec.Cloud.String()))
 
 	keys := []string{towerresources.GetVMLabelClusterName(), towerresources.GetVMLabelVIP(), towerresources.GetVMLabelNamespace()}
 	labelIDs, err := clusterCtx.VMService.CleanUnusedLabels(keys)
 	if err != nil {
-		log.Error(err, "Warning: failed to clean orphan labels in Tower "+clusterCtx.ElfCluster.Spec.Tower.String())
+		log.Error(err, "Warning: failed to clean orphan labels in Tower "+clusterCtx.ElfCluster.Spec.Cloud.String())
 
 		return
 	}
 
-	recordGCTimeForTowerLabels(clusterCtx.ElfCluster.Spec.Tower.String())
+	recordGCTimeForTowerLabels(clusterCtx.ElfCluster.Spec.Cloud.String())
 
-	log.V(1).Info(fmt.Sprintf("Labels of Tower %s are cleaned successfully", clusterCtx.ElfCluster.Spec.Tower.String()), "labelCount", len(labelIDs))
+	log.V(1).Info(fmt.Sprintf("Labels of Tower %s are cleaned successfully", clusterCtx.ElfCluster.Spec.Cloud.String()), "labelCount", len(labelIDs))
 }
 
 func (r *ElfClusterReconciler) reconcileNormal(ctx goctx.Context, clusterCtx *context.ClusterContext) (reconcile.Result, error) {
 	log := ctrl.LoggerFrom(ctx)
 	log.Info("Reconciling ElfCluster")
-
-	// If the ElfCluster doesn't have our finalizer, add it.
-	ctrlutil.AddFinalizer(clusterCtx.ElfCluster, capev1.ClusterFinalizer)
 
 	if ok := r.reconcileElfCluster(ctx, clusterCtx); !ok {
 		return reconcile.Result{}, nil
@@ -329,8 +340,8 @@ func (r *ElfClusterReconciler) reconcileNormal(ctx goctx.Context, clusterCtx *co
 		return reconcile.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, nil
 	}
 
-	// Reconcile the ElfCluster resource's ready state.
-	clusterCtx.ElfCluster.Status.Ready = true
+	// Reconcile the ElfCluster resource's initialization state.
+	clusterCtx.ElfCluster.Status.Initialization.Provisioned = ptr.To(true)
 
 	// If the cluster is deleted, that's mean that the workload cluster is being deleted
 	if !clusterCtx.Cluster.DeletionTimestamp.IsZero() {
@@ -361,14 +372,16 @@ func (r *ElfClusterReconciler) reconcileElfCluster(ctx goctx.Context, clusterCtx
 
 func (r *ElfClusterReconciler) reconcileControlPlaneEndpoint(ctx goctx.Context, clusterCtx *context.ClusterContext) bool {
 	if !clusterCtx.ElfCluster.Spec.ControlPlaneEndpoint.IsZero() {
-		conditionsv1beta1.MarkTrue(clusterCtx.ElfCluster, capev1.ControlPlaneEndpointReadyCondition)
+		capeconditions.SetTrue(clusterCtx.ElfCluster, capev1.ControlPlaneEndpointReadyCondition,
+			capev1.ControlPlaneEndpointReadyReason)
 
 		return true
 	}
 
 	log := ctrl.LoggerFrom(ctx)
 	log.Info("The ControlPlaneEndpoint of ElfCluster is not set")
-	conditionsv1beta1.MarkFalse(clusterCtx.ElfCluster, capev1.ControlPlaneEndpointReadyCondition, capev1.WaitingForVIPReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(clusterCtx.ElfCluster, capev1.ControlPlaneEndpointReadyCondition,
+		capev1.WaitingForVIPReason, "")
 
 	return false
 }
@@ -398,21 +411,21 @@ func (r *ElfClusterReconciler) reconcileFailureDomains(ctx goctx.Context, cluste
 		return false, err
 	}
 
-	expectedFailureDomains := make(capiv1beta1.FailureDomains, len(elfMachineTemplate.Spec.Template.Spec.FailureDomains))
-	for i := range elfMachineTemplate.Spec.Template.Spec.FailureDomains {
-		failureDomain := elfMachineTemplate.Spec.Template.Spec.FailureDomains[i]
-		if failureDomain.ComputeCluster == "" {
-			continue
+	names := sets.New[string]()
+	for _, domain := range elfMachineTemplate.Spec.Template.Spec.FailureDomains {
+		if domain.ComputeCluster != "" {
+			names.Insert(domain.ComputeCluster)
 		}
+	}
 
-		expectedFailureDomains[failureDomain.ComputeCluster] = capiv1beta1.FailureDomainSpec{
-			ControlPlane: true,
-		}
+	expectedFailureDomains := make([]capiv1.FailureDomain, 0, names.Len())
+	for _, name := range sets.List(names) {
+		expectedFailureDomains = append(expectedFailureDomains, capiv1.FailureDomain{Name: name, ControlPlane: ptr.To(true)})
 	}
 
 	actualFailureDomains := clusterCtx.ElfCluster.Status.FailureDomains
 	if len(actualFailureDomains) == 0 {
-		actualFailureDomains = capiv1beta1.FailureDomains{}
+		actualFailureDomains = []capiv1.FailureDomain{}
 	}
 
 	if !reflect.DeepEqual(expectedFailureDomains, actualFailureDomains) {

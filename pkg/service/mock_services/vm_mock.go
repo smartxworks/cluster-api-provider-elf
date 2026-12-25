@@ -11,7 +11,7 @@ import (
 
 	gomock "github.com/golang/mock/gomock"
 	models "github.com/smartxworks/cloudtower-go-sdk/v2/models"
-	v1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	service "github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 )
 
@@ -114,7 +114,7 @@ func (mr *MockVMServiceMockRecorder) CleanUnusedLabels(keys interface{}) *gomock
 }
 
 // Clone mocks base method.
-func (m *MockVMService) Clone(elfCluster *v1beta1.ElfCluster, elfMachine *v1beta1.ElfMachine, vmInfo *service.CloneVMInfo) (*models.WithTaskVM, error) {
+func (m *MockVMService) Clone(elfCluster *capev1.ElfCluster, elfMachine *capev1.ElfMachine, vmInfo *service.CloneVMInfo) (*models.WithTaskVM, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "Clone", elfCluster, elfMachine, vmInfo)
 	ret0, _ := ret[0].(*models.WithTaskVM)
@@ -564,7 +564,7 @@ func (mr *MockVMServiceMockRecorder) ShutDown(uuid interface{}) *gomock.Call {
 }
 
 // UpdateVM mocks base method.
-func (m *MockVMService) UpdateVM(vm *models.VM, elfMachine *v1beta1.ElfMachine) (*models.WithTaskVM, error) {
+func (m *MockVMService) UpdateVM(vm *models.VM, elfMachine *capev1.ElfMachine) (*models.WithTaskVM, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateVM", vm, elfMachine)
 	ret0, _ := ret[0].(*models.WithTaskVM)

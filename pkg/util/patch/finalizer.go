@@ -25,8 +25,16 @@ import (
 
 // AddFinalizerWithOptimisticLock adds a finalizer to the specified object
 // and saves it by using resourceVersion optimistic lock.
-func AddFinalizerWithOptimisticLock(ctx goctx.Context, c client.Client, obj client.Object, finalizer string) error {
+func AddFinalizerWithOptimisticLock(ctx goctx.Context, c client.Client, obj client.Object, finalizer string) (finalizerAdded bool, err error) {
+	if !obj.GetDeletionTimestamp().IsZero() || ctrlutil.ContainsFinalizer(obj, finalizer) {
+		return false, nil
+	}
+
 	modifiedObj := obj.DeepCopyObject().(client.Object)
 	ctrlutil.AddFinalizer(modifiedObj, finalizer)
-	return c.Patch(ctx, modifiedObj, client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{}))
+	if err := c.Patch(ctx, modifiedObj, client.MergeFromWithOptions(obj, client.MergeFromWithOptimisticLock{})); err != nil {
+		return false, err
+	}
+
+	return true, nil
 }

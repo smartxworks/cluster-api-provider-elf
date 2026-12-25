@@ -46,15 +46,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/conversion"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/controllers"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/hostagent"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/manager"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/version"
-	"github.com/smartxworks/cluster-api-provider-elf/webhooks"
+	webhooksv1beta1 "github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta1"
+	webhooksv1 "github.com/smartxworks/cluster-api-provider-elf/webhooks/v1beta2"
 )
 
 var (
@@ -251,28 +253,41 @@ func main() {
 
 	// Create a function that adds all of the controllers and webhooks to the manager.
 	addToManager := func(ctx goctx.Context, ctrlMgrCtx *context.ControllerManagerContext, mgr ctrlmgr.Manager) error {
+		mgr.GetWebhookServer().Register("/convert", conversion.NewWebhookHandler(mgr.GetScheme(), mgr.GetConverterRegistry()))
 		if os.Getenv("ENABLE_WEBHOOKS") != "false" {
-			if err := (&webhooks.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
+			if err := (&webhooksv1beta1.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
+				return err
+			}
+			if err := (&webhooksv1.ElfMachineValidator{Client: mgr.GetClient()}).SetupWebhookWithManager(mgr); err != nil {
+				return err
+			}
+			if err := (&webhooksv1.ElfMachineTemplateValidator{}).SetupWebhookWithManager(mgr); err != nil {
 				return err
 			}
 
-			if err := (&webhooks.ElfMachineValidator{
+			if err := (&webhooksv1beta1.ElfMachineValidator{
 				Client: mgr.GetClient(),
 			}).SetupWebhookWithManager(mgr); err != nil {
 				return err
 			}
 
-			if err := (&webhooks.ElfMachineMutation{
+			if err := (&webhooksv1beta1.ElfMachineMutation{
 				Client: mgr.GetClient(),
 				Logger: mgr.GetLogger().WithName("ElfMachineMutation"),
 			}).SetupWebhookWithManager(mgr); err != nil {
 				return err
 			}
 
-			if err := (&webhooks.ElfMachineTemplateMutation{
+			if err := (&webhooksv1beta1.ElfMachineTemplateMutation{
 				Client: mgr.GetClient(),
 				Logger: mgr.GetLogger().WithName("ElfMachineTemplateMutation"),
 			}).SetupWebhookWithManager(mgr); err != nil {
+				return err
+			}
+			if err := (&webhooksv1.ElfMachineMutation{Client: mgr.GetClient(), Logger: mgr.GetLogger().WithName("ElfMachineV1Beta2Mutation")}).SetupWebhookWithManager(mgr); err != nil {
+				return err
+			}
+			if err := (&webhooksv1.ElfMachineTemplateMutation{}).SetupWebhookWithManager(mgr); err != nil {
 				return err
 			}
 		}

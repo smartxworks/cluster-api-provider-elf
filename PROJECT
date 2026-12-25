@@ -43,4 +43,34 @@ resources:
     defaulting: true
     validation: true
     webhookVersion: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: ElfCluster
+  path: github.com/smartxworks/cluster-api-provider-elf/api/v1beta2
+  version: v1beta2
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: ElfMachine
+  path: github.com/smartxworks/cluster-api-provider-elf/api/v1beta2
+  version: v1beta2
+  webhooks:
+    validation: true
+    webhookVersion: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: cluster.x-k8s.io
+  group: infrastructure
+  kind: ElfMachineTemplate
+  path: github.com/smartxworks/cluster-api-provider-elf/api/v1beta2
+  version: v1beta2
+  webhooks:
+    validation: true
+    webhookVersion: v1
 version: "3"

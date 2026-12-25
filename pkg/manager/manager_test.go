@@ -31,7 +31,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 )
 
@@ -48,6 +49,12 @@ func TestNewWithCRDMigrator(t *testing.T) {
 			},
 		},
 		AddToManager: func(ctx goctx.Context, _ *context.ControllerManagerContext, mgr ctrlmgr.Manager) error {
+			if _, err := mgr.GetScheme().New(capev1beta1.GroupVersion.WithKind("ElfMachine")); err != nil {
+				return err
+			}
+			if _, err := mgr.GetScheme().New(capev1.GroupVersion.WithKind("ElfMachine")); err != nil {
+				return err
+			}
 			return (&crdmigrator.CRDMigrator{
 				Client:    mgr.GetClient(),
 				APIReader: mgr.GetAPIReader(),

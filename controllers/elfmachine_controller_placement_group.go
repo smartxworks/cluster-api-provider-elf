@@ -28,22 +28,21 @@ import (
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util/annotations"
 	"sigs.k8s.io/cluster-api/util/collections"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	annotationsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/annotations"
 	capieutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/capi"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	kcputil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/kcp"
 	machineutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/machine"
 	typesutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/types"
@@ -141,7 +140,8 @@ func (r *ElfMachineReconciler) preCheckPlacementGroup(ctx goctx.Context, machine
 
 	defer func() {
 		if rethost == nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForAvailableHostRequiredByPlacementGroupReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.WaitingForAvailableHostRequiredByPlacementGroupReason, "")
 		}
 	}()
 
@@ -402,9 +402,11 @@ func (r *ElfMachineReconciler) joinPlacementGroup(ctx goctx.Context, machineCtx 
 
 	defer func() {
 		if reterr != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.JoiningPlacementGroupFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", reterr.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.JoiningPlacementGroupFailedReason, reterr.Error())
 		} else if !ret {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.JoiningPlacementGroupReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.JoiningPlacementGroupReason, "")
 		}
 	}()
 

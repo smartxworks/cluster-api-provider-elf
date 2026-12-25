@@ -18,7 +18,8 @@ package v1beta1
 
 import (
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	conditions "sigs.k8s.io/cluster-api/util/conditions"
+
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 )
 
 func IsClusterInfrastructureReady(cluster *capiv1.Cluster) bool {
@@ -42,7 +43,7 @@ func IsClusterControlPlaneInitialized(cluster *capiv1.Cluster) bool {
 		return *cluster.Status.Initialization.ControlPlaneInitialized
 	}
 
-	return conditions.IsTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition)
+	return capeconditions.IsTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition)
 }
 
 func IsClusterControlPlaneAvailable(cluster *capiv1.Cluster) bool {
@@ -50,5 +51,5 @@ func IsClusterControlPlaneAvailable(cluster *capiv1.Cluster) bool {
 		return false
 	}
 
-	return conditions.IsTrue(cluster, capiv1.ClusterControlPlaneAvailableCondition)
+	return capeconditions.IsTrue(cluster, capiv1.ClusterControlPlaneAvailableCondition)
 }

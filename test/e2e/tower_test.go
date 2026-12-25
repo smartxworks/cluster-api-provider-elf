@@ -25,7 +25,7 @@ import (
 	. "github.com/onsi/gomega"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 )
 
@@ -47,14 +47,12 @@ func init() {
 
 func initTowerSession() {
 	var err error
-	vmService, err = service.NewVMService(goctx.Background(), nil, capev1.Tower{
-		TowerClientConfig: capev1.TowerClientConfig{
-			Server:        towerServer,
-			Username:      towerUsername,
-			Password:      towerPassword,
-			AuthMode:      towerAuthMode,
-			SkipTLSVerify: towerSkipTLSVerify,
-		},
+	vmService, err = service.NewVMServiceWithConfig(goctx.Background(), capev1.TowerClientConfig{
+		Server:        towerServer,
+		Username:      towerUsername,
+		Password:      towerPassword,
+		AuthMode:      towerAuthMode,
+		SkipTLSVerify: towerSkipTLSVerify,
 	}, ctrllog.Log)
 	Expect(err).ShouldNot(HaveOccurred())
 

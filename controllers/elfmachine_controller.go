@@ -31,17 +31,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apitypes "k8s.io/apimachinery/pkg/types"
+	kerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	capiutil "sigs.k8s.io/cluster-api/util"
-	conditions "sigs.k8s.io/cluster-api/util/conditions"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
-	"sigs.k8s.io/cluster-api/util/deprecated/v1beta1/patch"
 	"sigs.k8s.io/cluster-api/util/index"
+	"sigs.k8s.io/cluster-api/util/patch"
+	"sigs.k8s.io/cluster-api/util/paused"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -51,14 +50,14 @@ import (
 	ctrlmgr "sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
-	capeerrors "github.com/smartxworks/cluster-api-provider-elf/pkg/errors"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/util"
 	capieutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/capi"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	labelsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/labels"
 	machineutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/machine"
 	patchutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/patch"
@@ -151,21 +150,30 @@ func (r *ElfMachineReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (r
 	cluster, err := capieutil.GetClusterFromMetadata(ctx, r.Client, machine.ObjectMeta)
 	if err != nil {
 		log.Info("Machine is missing cluster label or cluster does not exist")
-
-		return reconcile.Result{}, err
 	}
+	if cluster != nil {
+		log = log.WithValues("Cluster", klog.KObj(cluster))
+		ctx = ctrl.LoggerInto(ctx, log)
+	}
+
+	finalizerAdded, err := patchutil.AddFinalizerWithOptimisticLock(ctx, r.Client, &elfMachine, capev1.MachineFinalizer)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if finalizerAdded {
+		log.Info("Added finalizer to ElfMachine", "finalizer", capev1.MachineFinalizer)
+
+		return ctrl.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, nil
+	}
+
+	if isPaused, requeue, err := paused.EnsurePausedCondition(ctx, r.Client, cluster, &elfMachine); err != nil || isPaused || requeue {
+		return ctrl.Result{}, err
+	}
+
 	if cluster == nil {
 		log.Info(fmt.Sprintf("Please associate this machine with a cluster using the label %s: <name of cluster>", capiv1.ClusterNameLabel))
 
 		return ctrl.Result{}, nil
-	}
-	log = log.WithValues("Cluster", klog.KObj(cluster))
-	ctx = ctrl.LoggerInto(ctx, log)
-
-	if capieutil.IsPaused(cluster, &elfMachine) {
-		log.V(4).Info("ElfMachine linked to a cluster that is paused")
-
-		return reconcile.Result{}, nil
 	}
 
 	// Fetch the ElfCluster
@@ -201,37 +209,24 @@ func (r *ElfMachineReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (r
 		PatchHelper: patchHelper,
 	}
 
-	// If ElfMachine is being deleting and ElfCLuster ForceDeleteCluster flag is set, skip creating the VMService object,
-	// because Tower server may be out of service. So we can force delete ElfCluster.
-	if elfMachine.DeletionTimestamp.IsZero() || !elfCluster.HasForceDeleteCluster() {
-		vmService, err := r.NewVMService(ctx, r.Client, elfCluster.GetTower(), log)
-		if err != nil {
-			conditionsv1beta1.MarkFalse(&elfMachine, capev1.TowerAvailableCondition, capev1.TowerUnreachableReason, capiv1beta1.ConditionSeverityError, "%s", err.Error())
-
-			return reconcile.Result{}, err
-		}
-		conditionsv1beta1.MarkTrue(&elfMachine, capev1.TowerAvailableCondition)
-
-		machineCtx.VMService = vmService
-	}
-
 	// Always issue a patch when exiting this function so changes to the
 	// resource are patched back to the API server.
 	defer func() {
-		// always update the readyCondition.
-		conditionsv1beta1.SetSummary(machineCtx.ElfMachine,
-			conditionsv1beta1.WithConditions(
+		if err := capeconditions.SetReadyCondition(&elfMachine,
+			capeconditions.ForConditionTypes{
 				capev1.ResourcesHotUpdatedCondition,
 				capev1.VMProvisionedCondition,
+				capev1.FailedCondition,
 				capev1.TowerAvailableCondition,
-			),
-		)
+			},
+			// A VM that has never been hot updated has no such condition.
+			capeconditions.IgnoreTypesIfMissing{capev1.ResourcesHotUpdatedCondition, capev1.FailedCondition},
+		); err != nil {
+			reterr = kerrors.NewAggregate([]error{reterr, errors.Wrap(err, "failed to set Ready condition")})
+		}
 
-		// Patch the ElfMachine resource.
 		if err := machineCtx.Patch(ctx); err != nil {
-			if reterr == nil {
-				reterr = err
-			}
+			reterr = kerrors.NewAggregate([]error{reterr, err})
 
 			log.Error(err, "patch failed", "elfMachine", machineCtx.String())
 		}
@@ -239,12 +234,12 @@ func (r *ElfMachineReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (r
 		// If the node's healthy condition is unknown, the virtual machine may
 		// have been shut down through Tower or directly on the virtual machine.
 		// We need to try to reconcile to ensure that the virtual machine is powered on.
-		if err == nil && result.IsZero() &&
+		if reterr == nil && result.IsZero() &&
 			!machineutil.IsMachineFailed(machineCtx.Machine) &&
 			machineCtx.Machine.DeletionTimestamp.IsZero() &&
 			machineCtx.ElfMachine.DeletionTimestamp.IsZero() &&
 			machineutil.IsNodeHealthyConditionUnknown(machineCtx.Machine) {
-			lastTransitionTime := conditions.GetLastTransitionTime(machineCtx.Machine, capiv1.MachineNodeHealthyCondition)
+			lastTransitionTime := capeconditions.GetLastTransitionTime(machineCtx.Machine, capiv1.MachineNodeHealthyCondition)
 			if lastTransitionTime != nil && time.Now().Before(lastTransitionTime.Add(config.Task.VMPowerStatusCheckingDuration)) {
 				result.RequeueAfter = config.Cape.DefaultRequeueTimeout
 
@@ -252,6 +247,20 @@ func (r *ElfMachineReconciler) Reconcile(ctx goctx.Context, req ctrl.Request) (r
 			}
 		}
 	}()
+
+	// Force deletion must work even when Tower is unreachable.
+	if elfMachine.DeletionTimestamp.IsZero() || !elfCluster.HasForceDeleteCluster() {
+		vmService, err := r.NewVMService(ctx, r.Client, elfCluster.GetCloud(), log)
+		if err != nil {
+			capeconditions.SetFalse(&elfMachine, capev1.TowerAvailableCondition,
+				capev1.TowerUnreachableReason, err.Error())
+
+			return reconcile.Result{}, err
+		}
+		capeconditions.SetTrue(&elfMachine, capev1.TowerAvailableCondition, capev1.TowerAvailableReason)
+
+		machineCtx.VMService = vmService
+	}
 
 	// Handle deleted machines
 	if !elfMachine.DeletionTimestamp.IsZero() {
@@ -290,7 +299,7 @@ func (r *ElfMachineReconciler) reconcileDeleteVM(ctx goctx.Context, machineCtx *
 		// we should perform a graceful shutdown to ensure that the vGPU license can be released.
 		// Therefore, if the ElfMachine is configured with vGPU or ElfCluster.Spec.VMGracefulShutdown is true, the virtual machine will be shutdown normally.
 		// But if the VM shutdown timed out, simply power off the VM.
-		if service.IsShutDownTimeout(conditionsv1beta1.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)) ||
+		if service.IsShutDownTimeout(capeconditions.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)) ||
 			(!machineCtx.ElfMachine.RequiresVGPUDevices() && !machineCtx.ElfCluster.Spec.VMGracefulShutdown) {
 			task, err = machineCtx.VMService.PowerOff(machineCtx.ElfMachine.Status.VMRef)
 		} else {
@@ -336,7 +345,7 @@ func (r *ElfMachineReconciler) reconcileDelete(ctx goctx.Context, machineCtx *co
 	log := ctrl.LoggerFrom(ctx)
 	log.Info("Reconciling ElfMachine delete")
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capiv1.DeletingReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capiv1.DeletingReason, "")
 
 	defer func() {
 		// When deleting a virtual machine, the GPU device
@@ -393,7 +402,8 @@ func (r *ElfMachineReconciler) reconcileDelete(ctx goctx.Context, machineCtx *co
 			return reconcile.Result{}, nil
 		}
 
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capiv1.DeletionFailedV1Beta1Reason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capiv1.DeletionFailedV1Beta1Reason, err.Error())
 
 		return reconcile.Result{}, err
 	}
@@ -414,11 +424,6 @@ func (r *ElfMachineReconciler) reconcileNormal(ctx goctx.Context, machineCtx *co
 		return reconcile.Result{}, nil
 	}
 
-	// If the ElfMachine doesn't have our finalizer, add it.
-	if !ctrlutil.ContainsFinalizer(machineCtx.ElfMachine, capev1.MachineFinalizer) {
-		return reconcile.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, patchutil.AddFinalizerWithOptimisticLock(ctx, r.Client, machineCtx.ElfMachine, capev1.MachineFinalizer)
-	}
-
 	if ok := r.reconcileFailureDomain(ctx, machineCtx); !ok {
 		return reconcile.Result{}, nil
 	}
@@ -436,7 +441,8 @@ func (r *ElfMachineReconciler) reconcileNormal(ctx goctx.Context, machineCtx *co
 	if !capev1.IsClusterInfrastructureReady(machineCtx.Cluster) {
 		log.Info("Cluster infrastructure is not ready yet")
 
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForClusterInfrastructureReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForClusterInfrastructureReason, "")
 
 		return reconcile.Result{}, nil
 	}
@@ -446,14 +452,16 @@ func (r *ElfMachineReconciler) reconcileNormal(ctx goctx.Context, machineCtx *co
 		if !machineutil.IsControlPlaneMachine(machineCtx.ElfMachine) && !capev1.IsClusterControlPlaneInitialized(machineCtx.Cluster) {
 			log.V(1).Info("Waiting for the control plane to be initialized")
 
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capiv1.WaitingForControlPlaneInitializedReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capiv1.WaitingForControlPlaneInitializedReason, "")
 
 			return ctrl.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, nil
 		}
 
 		log.Info("Waiting for bootstrap data to be available")
 
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForBootstrapDataReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForBootstrapDataReason, "")
 
 		return reconcile.Result{}, nil
 	}
@@ -463,7 +471,8 @@ func (r *ElfMachineReconciler) reconcileNormal(ctx goctx.Context, machineCtx *co
 	}
 
 	if r.isWaitingForStaticIPAllocation(machineCtx) {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForStaticIPAllocationReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForStaticIPAllocationReason, "")
 		log.Info("VM is waiting for static ip to be available")
 		return reconcile.Result{}, nil
 	}
@@ -501,8 +510,8 @@ func (r *ElfMachineReconciler) reconcileNormal(ctx goctx.Context, machineCtx *co
 		return reconcile.Result{RequeueAfter: config.Cape.DefaultRequeueTimeout}, nil
 	}
 
-	machineCtx.ElfMachine.Status.Ready = true
-	conditionsv1beta1.MarkTrue(machineCtx.ElfMachine, capev1.VMProvisionedCondition)
+	machineCtx.ElfMachine.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
+	capeconditions.SetTrue(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.VMProvisionedReason)
 
 	if err := r.reconcileNode(ctx, machineCtx, vm); err != nil {
 		return reconcile.Result{}, err
@@ -533,15 +542,16 @@ func (r *ElfMachineReconciler) reconcileVM(ctx goctx.Context, machineCtx *contex
 	if !machineCtx.ElfMachine.HasVM() {
 		// We are setting this condition only in case it does not exists so we avoid to get flickering LastConditionTime
 		// in case of cloning errors or powering on errors.
-		if !conditionsv1beta1.Has(machineCtx.ElfMachine, capev1.VMProvisionedCondition) {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.CloningReason, capiv1beta1.ConditionSeverityInfo, "")
+		if !capeconditions.Has(machineCtx.ElfMachine, capev1.VMProvisionedCondition) {
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.CloningReason, "")
 		}
 
 		hostName := machineCtx.GenerateHostname()
 
 		bootstrapData, err := r.getBootstrapData(ctx, machineCtx, hostName)
 		if err != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.CloningFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.CloningFailedReason, err.Error())
 
 			return nil, false, err
 		}
@@ -613,7 +623,8 @@ func (r *ElfMachineReconciler) reconcileVM(ctx goctx.Context, machineCtx *contex
 				log.Error(err, "failed to create VM",
 					"vmRef", machineCtx.ElfMachine.Status.VMRef, "taskRef", machineCtx.ElfMachine.Status.TaskRef)
 
-				conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.CloningFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+				capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+					capev1.CloningFailedReason, err.Error())
 
 				return nil, false, err
 			}
@@ -662,8 +673,7 @@ func (r *ElfMachineReconciler) reconcileVM(ctx goctx.Context, machineCtx *contex
 	// The VM was moved to the recycle bin. Treat the VM as deleted, and will not reconganize it even if it's moved back from the recycle bin.
 	if service.IsVMInRecycleBin(vm) {
 		message := fmt.Sprintf("The VM %s was moved to the Tower recycle bin by users, so treat it as deleted.", machineCtx.ElfMachine.Status.VMRef)
-		machineCtx.ElfMachine.Status.FailureReason = ptr.To(capeerrors.MovedToRecycleBinError)
-		machineCtx.ElfMachine.Status.FailureMessage = ptr.To(message)
+		capeconditions.SetFailure(machineCtx.ElfMachine, capev1.MovedToRecycleBinReason, message)
 		machineCtx.ElfMachine.SetVM("")
 		log.Error(stderrors.New(message), "")
 
@@ -718,9 +728,9 @@ func (r *ElfMachineReconciler) getVM(ctx goctx.Context, machineCtx *context.Mach
 		}
 
 		// If the machine was not found by UUID and timed out it means that it got deleted directly
-		machineCtx.ElfMachine.Status.FailureReason = ptr.To(capeerrors.RemovedFromInfrastructureError)
-		machineCtx.ElfMachine.Status.FailureMessage = ptr.To(fmt.Sprintf("Unable to find VM by UUID %s. The VM was removed from infrastructure.", machineCtx.ElfMachine.Status.VMRef))
-		log.Error(err, fmt.Sprintf("failed to get VM by UUID %s in %s", machineCtx.ElfMachine.Status.VMRef, capev1.VMDisconnectionTimeout.String()), "message", machineCtx.ElfMachine.Status.FailureMessage)
+		message := fmt.Sprintf("Unable to find VM by UUID %s. The VM was removed from infrastructure.", machineCtx.ElfMachine.Status.VMRef)
+		capeconditions.SetFailure(machineCtx.ElfMachine, capev1.RemovedFromInfrastructureReason, message)
+		log.Error(err, fmt.Sprintf("failed to get VM by UUID %s in %s", machineCtx.ElfMachine.Status.VMRef, capev1.VMDisconnectionTimeout.String()), "message", message)
 
 		return nil, err
 	}
@@ -759,7 +769,7 @@ func (r *ElfMachineReconciler) reconcileVMStatus(ctx goctx.Context, machineCtx *
 	case models.VMStatusRUNNING:
 		if len(updatedVMRestrictedFields) > 0 && towerresources.IsAllowCustomVMConfig() {
 			// If VM shutdown timed out, simply power off the VM.
-			if service.IsShutDownTimeout(conditionsv1beta1.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)) {
+			if service.IsShutDownTimeout(capeconditions.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)) {
 				log.Info("The VM configuration has been modified, power off the VM first and then restore the VM configuration", "vmRef", machineCtx.ElfMachine.Status.VMRef, "updatedVMRestrictedFields", updatedVMRestrictedFields)
 
 				return false, r.powerOffVM(ctx, machineCtx)
@@ -814,12 +824,13 @@ func (r *ElfMachineReconciler) shutDownVM(ctx goctx.Context, machineCtx *context
 
 	task, err := machineCtx.VMService.ShutDown(machineCtx.ElfMachine.Status.VMRef)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.ShuttingDownFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.ShuttingDownFailedReason, err.Error())
 
 		return errors.Wrapf(err, "failed to trigger shut down for VM %s", ctx)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.ShuttingDownReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.ShuttingDownReason, "")
 
 	machineCtx.ElfMachine.SetTask(*task.ID)
 
@@ -839,12 +850,13 @@ func (r *ElfMachineReconciler) powerOffVM(ctx goctx.Context, machineCtx *context
 
 	task, err := machineCtx.VMService.PowerOff(machineCtx.ElfMachine.Status.VMRef)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PoweringOffFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.PoweringOffFailedReason, err.Error())
 
 		return errors.Wrapf(err, "failed to trigger powering off for VM %s", machineCtx.ElfMachine.Status.VMRef)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PowerOffReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PowerOffReason, "")
 
 	machineCtx.ElfMachine.SetTask(*task.ID)
 
@@ -885,12 +897,13 @@ func (r *ElfMachineReconciler) powerOnVM(ctx goctx.Context, machineCtx *context.
 
 	task, err := machineCtx.VMService.PowerOn(machineCtx.ElfMachine.Status.VMRef, hostID)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PoweringOnFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.PoweringOnFailedReason, err.Error())
 
 		return errors.Wrapf(err, "failed to trigger power on for VM %s", machineCtx.ElfMachine.Status.VMRef)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PoweringOnReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.PoweringOnReason, "")
 
 	machineCtx.ElfMachine.SetTask(*task.ID)
 
@@ -910,12 +923,13 @@ func (r *ElfMachineReconciler) updateVM(ctx goctx.Context, machineCtx *context.M
 
 	withTaskVM, err := machineCtx.VMService.UpdateVM(vm, machineCtx.ElfMachine)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.UpdatingFailedReason, err.Error())
 
 		return errors.Wrapf(err, "failed to trigger update for VM %s", ctx)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, "")
 
 	machineCtx.ElfMachine.SetTask(*withTaskVM.TaskID)
 
@@ -1020,11 +1034,11 @@ func (r *ElfMachineReconciler) reconcileVMFailedTask(ctx goctx.Context, machineC
 	if service.IsGPUAssignFailed(errorMessage) {
 		errorMessage = service.ParseGPUAssignFailed(errorMessage)
 	}
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.TaskFailureReason, capiv1beta1.ConditionSeverityInfo, "%s", errorMessage)
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+		capev1.TaskFailureReason, errorMessage)
 
 	if service.IsCloudInitConfigError(errorMessage) {
-		machineCtx.ElfMachine.Status.FailureReason = ptr.To(capeerrors.CloudInitConfigError)
-		machineCtx.ElfMachine.Status.FailureMessage = ptr.To("VM cloud-init config error: " + service.FormatCloudInitError(errorMessage))
+		capeconditions.SetFailure(machineCtx.ElfMachine, capev1.CloudInitConfigErrorReason, "VM cloud-init config error: "+service.FormatCloudInitError(errorMessage))
 	}
 
 	log.Error(errors.New("VM task failed"), "", "vmRef", vmRef, "taskRef", taskRef, "taskErrorMessage", errorMessage, "taskErrorCode", service.GetTowerString(task.ErrorCode), "taskDescription", service.GetTowerString(task.Description))
@@ -1041,14 +1055,16 @@ func (r *ElfMachineReconciler) reconcileVMFailedTask(ctx goctx.Context, machineC
 			unlockGPUDevicesLockedByVM(machineCtx.GetElfClusterID(), machineCtx.ElfMachine.Name)
 		}
 	case service.IsUpdateVMDiskTask(task, machineCtx.ElfMachine.Name):
-		reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+		reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 		if reason == capev1.ExpandingVMDiskReason || reason == capev1.ExpandingVMDiskFailedReason {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", errorMessage)
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMDiskFailedReason, errorMessage)
 		}
-	case service.IsUpdateVMTask(task) && conditionsv1beta1.IsFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition):
-		reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	case service.IsUpdateVMTask(task) && capeconditions.IsFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition):
+		reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 		if reason == capev1.ExpandingVMComputeResourcesReason || reason == capev1.ExpandingVMComputeResourcesFailedReason {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", errorMessage)
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesFailedReason, errorMessage)
 		}
 	case service.IsPowerOnVMTask(task) || service.IsUpdateVMTask(task) || service.IsVMColdMigrationTask(task):
 		if machineCtx.ElfMachine.RequiresGPUDevices() {
@@ -1204,8 +1220,8 @@ func (r *ElfMachineReconciler) reconcileProviderID(ctx goctx.Context, machineCtx
 			ctx)
 	}
 
-	if machineCtx.ElfMachine.Spec.ProviderID == nil || *machineCtx.ElfMachine.Spec.ProviderID != providerID {
-		machineCtx.ElfMachine.Spec.ProviderID = ptr.To(providerID)
+	if machineCtx.ElfMachine.Spec.ProviderID != providerID {
+		machineCtx.ElfMachine.Spec.ProviderID = providerID
 
 		log.Info("updated providerID", "providerID", providerID)
 	}
@@ -1361,17 +1377,19 @@ func (r *ElfMachineReconciler) reconcileNetwork(ctx goctx.Context, machineCtx *c
 
 	defer func() {
 		if reterr != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForNetworkAddressesReason, capiv1beta1.ConditionSeverityWarning, "%s", reterr.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.WaitingForNetworkAddressesReason, reterr.Error())
 		} else if !ret {
 			log.V(1).Info("VM network is not ready yet", "nicStatus", machineCtx.ElfMachine.Status.Network)
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForNetworkAddressesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.WaitingForNetworkAddressesReason, "")
 		}
 	}()
 
 	machineCtx.ElfMachine.Status.Network = []capev1.NetworkStatus{}
-	machineCtx.ElfMachine.Status.Addresses = []capiv1beta1.MachineAddress{}
+	machineCtx.ElfMachine.Status.Addresses = []capiv1.MachineAddress{}
 	// A Map of IP to MachineAddress
-	ipToMachineAddressMap := make(map[string]capiv1beta1.MachineAddress)
+	ipToMachineAddressMap := make(map[string]capiv1.MachineAddress)
 
 	nics, err := machineCtx.VMService.GetVMNics(*vm.ID)
 	if err != nil {
@@ -1394,8 +1412,8 @@ func (r *ElfMachineReconciler) reconcileNetwork(ctx goctx.Context, machineCtx *c
 			continue
 		}
 
-		ipToMachineAddressMap[ip] = capiv1beta1.MachineAddress{
-			Type:    capiv1beta1.MachineInternalIP,
+		ipToMachineAddressMap[ip] = capiv1.MachineAddress{
+			Type:    capiv1.MachineInternalIP,
 			Address: ip,
 		}
 	}
@@ -1407,9 +1425,9 @@ func (r *ElfMachineReconciler) reconcileNetwork(ctx goctx.Context, machineCtx *c
 		// Try to get VM NIC IP address from the K8s Node.
 		nodeIP, err := r.getK8sNodeIP(ctx, machineCtx)
 		if err == nil && nodeIP != "" {
-			ipToMachineAddressMap[nodeIP] = capiv1beta1.MachineAddress{
+			ipToMachineAddressMap[nodeIP] = capiv1.MachineAddress{
 				Address: nodeIP,
-				Type:    capiv1beta1.MachineInternalIP,
+				Type:    capiv1.MachineInternalIP,
 			}
 		} else if err != nil {
 			log.Error(err, "failed to get VM NIC IP address from the K8s node", "Node", machineCtx.ElfMachine.Name)
@@ -1758,8 +1776,8 @@ func (r *ElfMachineReconciler) getProviderID(machineCtx *context.MachineContext)
 		return ""
 	}
 
-	if machineCtx.ElfMachine.Spec.ProviderID != nil && *machineCtx.ElfMachine.Spec.ProviderID != "" {
-		return *machineCtx.ElfMachine.Spec.ProviderID
+	if machineCtx.ElfMachine.Spec.ProviderID != "" {
+		return machineCtx.ElfMachine.Spec.ProviderID
 	}
 
 	return machineutil.ConvertUUIDToProviderID(machineCtx.ElfMachine.Status.VMRef)

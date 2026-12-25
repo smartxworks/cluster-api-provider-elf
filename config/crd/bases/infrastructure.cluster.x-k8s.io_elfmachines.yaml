@@ -683,6 +683,853 @@ spec:
                   This value is set automatically at runtime and should not be set or
                   modified by users.
                 type: string
+              v1beta2:
+                description: V1Beta2 contains fields introduced in the v1beta2 API.
+                properties:
+                  conditions:
+                    description: Conditions defines current service state of the ElfMachine.
+                    items:
+                      description: Condition contains details for one aspect of the
+                        current state of this API Resource.
+                      properties:
+                        lastTransitionTime:
+                          description: |-
+                            lastTransitionTime is the last time the condition transitioned from one status to another.
+                            This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                          format: date-time
+                          type: string
+                        message:
+                          description: |-
+                            message is a human readable message indicating details about the transition.
+                            This may be an empty string.
+                          maxLength: 32768
+                          type: string
+                        observedGeneration:
+                          description: |-
+                            observedGeneration represents the .metadata.generation that the condition was set based upon.
+                            For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                            with respect to the current state of the instance.
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        reason:
+                          description: |-
+                            reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                            Producers of specific condition types may define expected values and meanings for this field,
+                            and whether the values are considered a guaranteed API.
+                            The value should be a CamelCase string.
+                            This field may not be empty.
+                          maxLength: 1024
+                          minLength: 1
+                          pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                          type: string
+                        status:
+                          description: status of the condition, one of True, False,
+                            Unknown.
+                          enum:
+                          - "True"
+                          - "False"
+                          - Unknown
+                          type: string
+                        type:
+                          description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                          maxLength: 316
+                          pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                          type: string
+                      required:
+                      - lastTransitionTime
+                      - message
+                      - reason
+                      - status
+                      - type
+                      type: object
+                    type: array
+                type: object
+              vmRef:
+                description: |-
+                  VMRef is used to lookup the VM.
+                  This value is set automatically at runtime and should not be set or
+                  modified by users.
+                type: string
+              zone:
+                description: Zone is the status of the zone.
+                properties:
+                  type:
+                    description: Type is the type of the zone.
+                    enum:
+                    - Preferred
+                    - Secondary
+                    type: string
+                  zoneId:
+                    description: ZoneID is the ID of the zone.
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - description: ElfMachine infrastructure provisioned status
+      jsonPath: .status.initialization.infrastructureProvisioned
+      name: Ready
+      type: string
+    - description: ElfMachine instance ID
+      jsonPath: .spec.providerID
+      name: ProviderID
+      type: string
+    - description: IP addresses of the virtual machine
+      jsonPath: .status.addresses[?(@.address!="240.255.0.1")].address
+      name: IP
+      type: string
+    - description: Name of host server where the virtual machine runs on
+      jsonPath: .status.hostServerName
+      name: HOST
+      type: string
+    - description: Name of compute cluster where the virtual machine runs on
+      jsonPath: .status.computeCluster.name
+      name: COMPUTECLUSTER
+      type: string
+    - description: ID of Tower placement group which this ElfMachine belongs to
+      jsonPath: .status.placementGroupRef
+      name: PLACEMENTGROUP
+      type: string
+    - description: Machine object which owns with this ElfMachine
+      jsonPath: .metadata.ownerReferences[?(@.kind=="Machine")].name
+      name: Machine
+      type: string
+    - description: Time duration since creation of ElfMachine
+      jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: ElfMachine is the Schema for the elfmachines API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ElfMachineSpec defines the desired state of ElfMachine.
+            properties:
+              cloneMode:
+                default: FastClone
+                description: CloneMode is the type of clone operation used to clone
+                  a VM from a template.
+                enum:
+                - FullClone
+                - FastClone
+                type: string
+              diskGiB:
+                format: int32
+                type: integer
+              failureDomain:
+                description: |-
+                  FailureDomain is the failure domain unique identifier this Machine should be attached to, as defined in Cluster API.
+                  For this infrastructure provider, the name is equivalent to the name of the ElfDeploymentZone.
+                maxLength: 256
+                minLength: 1
+                type: string
+              failureDomains:
+                description: FailureDomains is a list of failure domain objects.
+                items:
+                  description: CloudFailureDomain contains data to identify and configure
+                    a failure domain.
+                  properties:
+                    computeCluster:
+                      description: computeCluster as the failure domain
+                      minLength: 1
+                      type: string
+                    hostNamePrefix:
+                      description: HostNamePrefix is the prefix of the hostname for
+                        nodes in this failure domain.
+                      maxLength: 57
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?)*$
+                      type: string
+                    network:
+                      description: Network is the network configuration.
+                      properties:
+                        devices:
+                          description: Devices is the list of network devices used
+                            by the virtual machine.
+                          items:
+                            description: |-
+                              NetworkDeviceSpec defines the network configuration for a virtual machine's
+                              network device.
+                            properties:
+                              addressesFromPools:
+                                description: |-
+                                  AddressesFromPools is a list of IPAddressPools that should be assigned
+                                  to IPAddressClaims.
+                                items:
+                                  description: |-
+                                    TypedLocalObjectReference contains enough information to let you locate the
+                                    typed referenced object inside the same namespace.
+                                  properties:
+                                    apiGroup:
+                                      description: |-
+                                        APIGroup is the group for the resource being referenced.
+                                        If APIGroup is not specified, the specified Kind must be in the core API group.
+                                        For any other third-party types, APIGroup is required.
+                                      type: string
+                                    kind:
+                                      description: Kind is the type of resource being
+                                        referenced
+                                      type: string
+                                    name:
+                                      description: Name is the name of resource being
+                                        referenced
+                                      type: string
+                                  required:
+                                  - kind
+                                  - name
+                                  type: object
+                                  x-kubernetes-map-type: atomic
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              defaultRoute:
+                                description: |-
+                                  DefaultRoute indicates whether this network device should be used for
+                                  the virtual machine's default route.
+                                  When true, the gateway from this device will be used as the default route.
+                                  Only one device should typically be set to true.
+                                type: boolean
+                              ipAddrs:
+                                description: |-
+                                  IPAddrs is a list of one or more IPv4 and/or IPv6 addresses to assign
+                                  to this device.
+                                  Required when DHCP4 and DHCP6 are both false.
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              macAddr:
+                                description: |-
+                                  MACAddr is the MAC address used by this device.
+                                  It is generally a good idea to omit this field and allow a MAC address
+                                  to be generated.
+                                type: string
+                              nameservers:
+                                description: |-
+                                  Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                                  nameservers.
+                                  Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              netmask:
+                                description: |-
+                                  Netmask is the subnet mask used by this device.
+                                  Required when DHCP4 is false.
+                                type: string
+                              networkType:
+                                description: NetworkType is the VM network type.
+                                enum:
+                                - NONE
+                                - IPV4
+                                - IPV4_DHCP
+                                type: string
+                              routes:
+                                description: Required when DHCP4 is false.
+                                items:
+                                  description: |-
+                                    NetworkDeviceRouteSpec defines the network configuration for a virtual machine's
+                                    network device route.
+                                  properties:
+                                    gateway:
+                                      description: Gateway is the IPv4 gateway used
+                                        by this route.
+                                      type: string
+                                    netmask:
+                                      description: Netmask is the subnet mask used
+                                        by this route.
+                                      type: string
+                                    network:
+                                      description: Network is the route network address.
+                                      type: string
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              vlan:
+                                description: Vlan is the virtual LAN used by the virtual
+                                  machine.
+                                type: string
+                            required:
+                            - networkType
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        nameservers:
+                          description: |-
+                            Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                            nameservers.
+                            Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        preferredAPIServerCidr:
+                          description: |-
+                            PreferredAPIServeCIDR is the preferred CIDR for the Kubernetes API
+                            server endpoint on this machine
+                          type: string
+                      type: object
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              gpuDevices:
+                description: GPUDevices is the list of physical GPUs used by the virtual
+                  machine.
+                items:
+                  description: GPUPassthroughDeviceSpec defines virtual machine's
+                    GPU configuration.
+                  properties:
+                    count:
+                      default: 1
+                      description: Count is the number of GPU. Defaults to 1.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    model:
+                      description: Model is the model name of a physical GPU, e.g.
+                        'A16'.
+                      minLength: 1
+                      type: string
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              ha:
+                type: boolean
+              haPriority:
+                description: Defaults to MEDIUM.
+                enum:
+                - LOW
+                - MEDIUM
+                - HIGH
+                type: string
+              host:
+                description: |-
+                  Host is a unique identifier for a ELF host.
+                  Required when cloneMode is FullClone.
+                  Defaults to AUTO_SCHEDULE.
+                maxLength: 256
+                minLength: 1
+                type: string
+              hostNamePrefix:
+                description: HostNamePrefix is the prefix of the hostname for nodes
+                  in this machine.
+                maxLength: 57
+                minLength: 1
+                pattern: ^[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?)*$
+                type: string
+              memoryMiB:
+                format: int64
+                type: integer
+              network:
+                description: Network is the network configuration for this machine's
+                  VM.
+                properties:
+                  devices:
+                    description: Devices is the list of network devices used by the
+                      virtual machine.
+                    items:
+                      description: |-
+                        NetworkDeviceSpec defines the network configuration for a virtual machine's
+                        network device.
+                      properties:
+                        addressesFromPools:
+                          description: |-
+                            AddressesFromPools is a list of IPAddressPools that should be assigned
+                            to IPAddressClaims.
+                          items:
+                            description: |-
+                              TypedLocalObjectReference contains enough information to let you locate the
+                              typed referenced object inside the same namespace.
+                            properties:
+                              apiGroup:
+                                description: |-
+                                  APIGroup is the group for the resource being referenced.
+                                  If APIGroup is not specified, the specified Kind must be in the core API group.
+                                  For any other third-party types, APIGroup is required.
+                                type: string
+                              kind:
+                                description: Kind is the type of resource being referenced
+                                type: string
+                              name:
+                                description: Name is the name of resource being referenced
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        defaultRoute:
+                          description: |-
+                            DefaultRoute indicates whether this network device should be used for
+                            the virtual machine's default route.
+                            When true, the gateway from this device will be used as the default route.
+                            Only one device should typically be set to true.
+                          type: boolean
+                        ipAddrs:
+                          description: |-
+                            IPAddrs is a list of one or more IPv4 and/or IPv6 addresses to assign
+                            to this device.
+                            Required when DHCP4 and DHCP6 are both false.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        macAddr:
+                          description: |-
+                            MACAddr is the MAC address used by this device.
+                            It is generally a good idea to omit this field and allow a MAC address
+                            to be generated.
+                          type: string
+                        nameservers:
+                          description: |-
+                            Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                            nameservers.
+                            Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        netmask:
+                          description: |-
+                            Netmask is the subnet mask used by this device.
+                            Required when DHCP4 is false.
+                          type: string
+                        networkType:
+                          description: NetworkType is the VM network type.
+                          enum:
+                          - NONE
+                          - IPV4
+                          - IPV4_DHCP
+                          type: string
+                        routes:
+                          description: Required when DHCP4 is false.
+                          items:
+                            description: |-
+                              NetworkDeviceRouteSpec defines the network configuration for a virtual machine's
+                              network device route.
+                            properties:
+                              gateway:
+                                description: Gateway is the IPv4 gateway used by this
+                                  route.
+                                type: string
+                              netmask:
+                                description: Netmask is the subnet mask used by this
+                                  route.
+                                type: string
+                              network:
+                                description: Network is the route network address.
+                                type: string
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        vlan:
+                          description: Vlan is the virtual LAN used by the virtual
+                            machine.
+                          type: string
+                      required:
+                      - networkType
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  nameservers:
+                    description: |-
+                      Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                      nameservers.
+                      Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  preferredAPIServerCidr:
+                    description: |-
+                      PreferredAPIServeCIDR is the preferred CIDR for the Kubernetes API
+                      server endpoint on this machine
+                    type: string
+                type: object
+              numCPUS:
+                description: |-
+                  NumCPUs is the number of virtual processors in a VM.
+                  Defaults to the analogue property value in the template from which this
+                  machine is cloned.
+                format: int32
+                type: integer
+              numCoresPerSocket:
+                description: |-
+                  NumCoresPerSocket is the number of cores among which to distribute CPUs
+                  in this VM.
+                format: int32
+                type: integer
+              osType:
+                default: LINUX
+                description: OSType is the operation system type of the virtual machine.
+                enum:
+                - LINUX
+                - WINDOWS
+                type: string
+              providerID:
+                description: |-
+                  ProviderID is the virtual machine's UUID formatted as
+                  elf://f0f6f65d-0786-4170-9ab9-d02187a61ad6
+                maxLength: 256
+                minLength: 1
+                type: string
+              template:
+                description: Template is the name or ID of the template used to clone
+                  new machines.
+                maxLength: 256
+                minLength: 1
+                type: string
+              vgpuDevices:
+                description: VGPUDevices is the list of virtual GPUs used by the virtual
+                  machine.
+                items:
+                  description: VGPUDeviceSpec defines virtual machine's VGPU configuration.
+                  properties:
+                    count:
+                      default: 1
+                      description: Count is the number of vGPU. Defaults to 1.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    type:
+                      description: Type is the type name of a virtual GPU, e.g. 'NVIDIA
+                        A16-16A'.
+                      minLength: 1
+                      type: string
+                  required:
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+            required:
+            - template
+            type: object
+          status:
+            description: ElfMachineStatus defines the observed state of ElfMachine.
+            properties:
+              addresses:
+                description: Addresses contains the Elf instance associated addresses.
+                items:
+                  description: MachineAddress contains information for the node's
+                    address.
+                  properties:
+                    address:
+                      description: address is the machine address.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    type:
+                      description: type is the machine address type, one of Hostname,
+                        ExternalIP, InternalIP, ExternalDNS or InternalDNS.
+                      enum:
+                      - Hostname
+                      - ExternalIP
+                      - InternalIP
+                      - ExternalDNS
+                      - InternalDNS
+                      type: string
+                  required:
+                  - address
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              computeCluster:
+                description: ComputeCluster is the status of the compute cluster.
+                properties:
+                  clusterId:
+                    description: ClusterID is the ID of the compute cluster.
+                    type: string
+                  name:
+                    description: Name is the name of the compute cluster.
+                    type: string
+                type: object
+              conditions:
+                description: Conditions defines current service state of the ElfMachine.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              dataStore:
+                description: DataStore is the status of the datastore used by the
+                  VM.
+                properties:
+                  dataStoreId:
+                    description: DataStoreID is the ID of the datastore.
+                    type: string
+                  name:
+                    description: Name is the name of the datastore.
+                    type: string
+                type: object
+              deprecated:
+                properties:
+                  v1beta1:
+                    properties:
+                      conditions:
+                        description: Conditions provide observations of the operational
+                          state of a Cluster API resource.
+                        items:
+                          description: Condition defines an observation of a Cluster
+                            API resource operational state.
+                          properties:
+                            lastTransitionTime:
+                              description: |-
+                                lastTransitionTime is the last time the condition transitioned from one status to another.
+                                This should be when the underlying condition changed. If that is not known, then using the time when
+                                the API field changed is acceptable.
+                              format: date-time
+                              type: string
+                            message:
+                              description: |-
+                                message is a human readable message indicating details about the transition.
+                                This field may be empty.
+                              maxLength: 10240
+                              minLength: 1
+                              type: string
+                            reason:
+                              description: |-
+                                reason is the reason for the condition's last transition in CamelCase.
+                                The specific API may choose whether or not this field is considered a guaranteed API.
+                                This field may be empty.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            severity:
+                              description: |-
+                                severity provides an explicit classification of Reason code, so the users or machines can immediately
+                                understand the current situation and act accordingly.
+                                The Severity field MUST be set only when Status=False.
+                              maxLength: 32
+                              type: string
+                            status:
+                              description: status of the condition, one of True, False,
+                                Unknown.
+                              type: string
+                            type:
+                              description: |-
+                                type of condition in CamelCase or in foo.example.com/CamelCase.
+                                Many .condition.type values are consistent across resources like Available, but because arbitrary conditions
+                                can be useful (see .node.status.conditions), the ability to deconflict is important.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                          required:
+                          - lastTransitionTime
+                          - status
+                          - type
+                          type: object
+                        type: array
+                      failureMessage:
+                        type: string
+                      failureReason:
+                        description: MachineStatusError defines errors states for
+                          Machine objects.
+                        type: string
+                    type: object
+                type: object
+              failureDomain:
+                description: FailureDomain is the failure domain where the VM has
+                  been placed.
+                minLength: 1
+                type: string
+              gpuDevices:
+                description: |-
+                  GPUDevices returns the GPU devices status for each of the machine's configured
+                  GPU devices.
+                items:
+                  description: GPUStatus provides information about one of a VM's
+                    GPU device.
+                  properties:
+                    gpuId:
+                      type: string
+                    name:
+                      type: string
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              hostServerName:
+                description: |-
+                  HostServerName is the name of host server where the virtual machine runs on.
+                  This value is set automatically at runtime and should not be set or
+                  modified by users.
+                type: string
+              hostServerRef:
+                description: |-
+                  HostServerRef is the Tower ID of host server where the virtual machine runs on.
+                  This value is set automatically at runtime and should not be set or
+                  modified by users.
+                type: string
+              initialization:
+                description: ElfMachineInitializationStatus reports observations of
+                  the ElfMachine initialization process.
+                minProperties: 1
+                properties:
+                  infrastructureProvisioned:
+                    description: |-
+                      InfrastructureProvisioned is true when the infrastructure provider reports that the machine infrastructure is fully provisioned.
+                      This field is part of the Cluster API contract and is used to orchestrate initial machine provisioning.
+                    type: boolean
+                type: object
+              network:
+                description: |-
+                  Network returns the network status for each of the machine's configured
+                  network interfaces.
+                items:
+                  description: NetworkStatus provides information about one of a VM's
+                    networks.
+                  properties:
+                    connected:
+                      description: |-
+                        Connected is a flag that indicates whether this network is currently
+                        connected to the VM.
+                      type: boolean
+                    gateway:
+                      description: Gateway is the gateway of the network device.
+                      type: string
+                    ipAddrs:
+                      description: IPAddrs is one or more IP addresses reported by
+                        vm-tools.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    macAddr:
+                      description: MACAddr is the MAC address of the network device.
+                      type: string
+                    networkName:
+                      description: NetworkName is the name of the network.
+                      type: string
+                    subnetMask:
+                      description: SubnetMask is the subnet mask of the network device.
+                      type: string
+                  required:
+                  - macAddr
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              placementGroupRef:
+                description: |-
+                  PlacementGroupRef is the reference to the Tower PlacementGroup which this ElfMachine belongs to.
+                  This value is set automatically at runtime and should not be set or
+                  modified by users.
+                type: string
+              resources:
+                description: Resources records the resources allocated for the machine.
+                properties:
+                  cpu:
+                    description: CPUCores is the total number of CPU cores allocated
+                      for the virtual machine.
+                    format: int32
+                    type: integer
+                  disk:
+                    format: int32
+                    type: integer
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Memory is the total number of memory in MiB allocated
+                      for the virtual machine.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+              storageCluster:
+                description: StorageCluster is the status of the storage cluster used
+                  by the VM.
+                properties:
+                  clusterId:
+                    description: ClusterID is the ID of the storage cluster.
+                    type: string
+                  name:
+                    description: Name is the name of the storage cluster.
+                    type: string
+                type: object
+              taskRef:
+                description: |-
+                  TaskRef is a managed object reference to a Task related to the machine.
+                  This value is set automatically at runtime and should not be set or
+                  modified by users.
+                type: string
               vmRef:
                 description: |-
                   VMRef is used to lookup the VM.

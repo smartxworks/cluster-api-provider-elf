@@ -28,15 +28,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service/mock_services"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	labelsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/labels"
 	machineutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/machine"
 	"github.com/smartxworks/cluster-api-provider-elf/test/fake"
@@ -74,7 +73,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 		// mock
 		mockCtrl = gomock.NewController(GinkgoT())
 		mockVMService = mock_services.NewMockVMService(mockCtrl)
-		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 			return mockVMService, nil
 		}
 	})
@@ -144,7 +143,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			Expect(gpus).To(BeEmpty())
 			Expect(logBuffer.String()).To(ContainSubstring("Locked VM GPU devices are invalid"))
 			Expect(logBuffer.String()).To(ContainSubstring("No host with the required GPU devices for the virtual machine"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForAvailableHostWithEnoughGPUsReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForAvailableHostWithEnoughGPUsReason}})
 			Expect(getGPUDevicesLockedByVM(elfCluster.Spec.Cluster, elfMachine.Name)).To(BeNil())
 		})
 
@@ -284,13 +283,13 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			ok, err := reconciler.reconcileGPUDevices(ctx, machineContext, vm)
 			Expect(err).To(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityError, capev1.SelectingGPUFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.SelectingGPUFailedReason}})
 
 			mockVMService.EXPECT().GetHostsByCluster(elfCluster.Spec.Cluster, elfCluster.Spec.StorageCluster.DatastoreID).Return(service.Hosts{}, nil)
 			ok, err = reconciler.reconcileGPUDevices(ctx, machineContext, vm)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.WaitingForELFClusterWithSufficientMemoryReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForELFClusterWithSufficientMemoryReason}})
 		})
 
 		It("should remove GPU devices to VM when detect host are not sufficient", func() {
@@ -299,7 +298,8 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			vm.Host = &models.NestedHost{ID: host.ID}
 			vm.Status = models.NewVMStatus(models.VMStatusSTOPPED)
 			vm.GpuDevices = []*models.NestedGpuDevice{{ID: service.TowerString(fake.ID()), Name: service.TowerString(gpuModel)}}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.VMProvisionedCondition, capev1.TaskFailureReason, capiv1beta1.ConditionSeverityInfo, service.GPUAssignFailed)
+			capeconditions.SetFalse(elfMachine, capev1.VMProvisionedCondition,
+				capev1.TaskFailureReason, service.GPUAssignFailed)
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			mockVMService.EXPECT().RemoveGPUDevices(elfMachine.Status.VMRef, gomock.Len(1)).Return(nil, unexpectedError)
@@ -404,7 +404,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.UpdatingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.UpdatingReason}})
 
 			elfMachine.Status.TaskRef = ""
 			unlockGPUDevicesLockedByVM(elfCluster.Spec.Cluster, elfMachine.Name)
@@ -413,7 +413,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(unexpectedError.Error()))
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.AttachingGPUFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.AttachingGPUFailedReason}})
 			Expect(elfMachine.Status.TaskRef).To(BeEmpty())
 		})
 	})
@@ -433,20 +433,21 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			err := reconciler.removeVMGPUDevices(ctx, machineContext, vm)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(unexpectedError.Error()))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.DetachingGPUFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.DetachingGPUFailedReason}})
 			Expect(elfMachine.Status.TaskRef).To(BeEmpty())
 
 			mockVMService.EXPECT().RemoveGPUDevices(elfMachine.Status.VMRef, gomock.Len(1)).Return(task, nil)
 			err = reconciler.removeVMGPUDevices(ctx, machineContext, vm)
 			Expect(err).NotTo(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.UpdatingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.UpdatingReason}})
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
 
 			gpuID := fake.ID()
 			vmGPUInfo := &models.VMGpuInfo{GpuDevices: []*models.VMGpuDetail{{ID: service.TowerString(gpuID), VgpuInstanceOnVMNum: service.TowerInt32(2)}}}
 			elfMachine.Spec.GPUDevices = nil
 			elfMachine.Spec.VGPUDevices = []capev1.VGPUDeviceSpec{{Type: vGPUType, Count: 2}}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.VMProvisionedCondition, capev1.TaskFailureReason, capiv1beta1.ConditionSeverityInfo, service.VGPUInsufficientError)
+			capeconditions.SetFalse(elfMachine, capev1.VMProvisionedCondition,
+				capev1.TaskFailureReason, service.VGPUInsufficientError)
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			mockVMService.EXPECT().GetVMGPUAllocationInfo(*vm.ID).Return(vmGPUInfo, nil)
@@ -454,7 +455,7 @@ var _ = Describe("ElfMachineReconciler-GPU", func() {
 			err = reconciler.removeVMGPUDevices(ctx, machineContext, vm)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(unexpectedError.Error()))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 		})
 	})
 

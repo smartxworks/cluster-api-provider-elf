@@ -18,7 +18,8 @@ limitations under the License.
 
 import (
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
-	conditions "sigs.k8s.io/cluster-api/util/conditions"
+
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 )
 
 // IsKCPInRollingUpdate returns whether KCP is in rolling update.
@@ -54,6 +55,6 @@ func IsKCPInScalingDown(kcp *controlplanev1.KubeadmControlPlane) bool {
 		return false
 	}
 
-	return conditions.IsTrue(kcp, controlplanev1.KubeadmControlPlaneScalingDownCondition) &&
+	return capeconditions.IsTrue(kcp, controlplanev1.KubeadmControlPlaneScalingDownCondition) &&
 		*kcp.Spec.Replicas < *kcp.Status.UpToDateReplicas
 }

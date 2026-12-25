@@ -31,16 +31,15 @@ import (
 	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/constants"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/hostagent"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service/mock_services"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	"github.com/smartxworks/cluster-api-provider-elf/test/fake"
 	"github.com/smartxworks/cluster-api-provider-elf/test/helpers"
 )
@@ -73,7 +72,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		// mock
 		mockCtrl = gomock.NewController(GinkgoT())
 		mockVMService = mock_services.NewMockVMService(mockCtrl)
-		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 			return mockVMService, nil
 		}
 	})
@@ -104,21 +103,22 @@ var _ = Describe("ElfMachineReconciler", func() {
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			vm := fake.NewTowerVMFromElfMachine(elfMachine)
 
 			ok, err := reconciler.reconcileVMResources(ctx, machineContext, vm)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
 			Expect(elfMachine.Status.Resources.CPUCores).To(Equal(int32(8)))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNodeCPUReadyReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal("Node CPU is below ElfMachine: expected 8, observed 4"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNodeCPUReadyReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal("Node CPU is below ElfMachine: expected 8, observed 4"))
 
 			// Repeated reconciliation must keep waiting without repeating the restart job.
 			ok, err = reconciler.reconcileVMResources(ctx, machineContext, vm)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			Expect(conditionsv1beta1.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(capev1.WaitingForNodeCPUReadyReason))
+			Expect(capeconditions.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(capev1.WaitingForNodeCPUReadyReason))
 
 			nodePatchSource = node.DeepCopy()
 			node.Status.Capacity[corev1.ResourceCPU] = resource.MustParse("8")
@@ -132,8 +132,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			ok, err = reconciler.reconcileVMResources(ctx, machineContext, vm)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
-			Expect(conditionsv1beta1.IsTrue(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(BeTrue())
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(BeEmpty())
+			Expect(capeconditions.IsTrue(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(BeTrue())
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(BeEmpty())
 		})
 
 		It("should mark ResourcesHotUpdatedCondition to true", func() {
@@ -146,7 +146,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			kubeConfigSecret, err := helpers.NewKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)
 			Expect(err).ShouldNot(HaveOccurred())
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -160,7 +160,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			mockVMService.EXPECT().GetVMNics(*vm.ID).Return([]*models.VMNic{vmNic}, nil)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			ok, err := reconciler.reconcileVMResources(ctx, machineContext, vm)
-			expectConditions(elfMachine, []conditionAssertion{{conditionType: capev1.ResourcesHotUpdatedCondition, status: corev1.ConditionTrue}})
+			expectConditions(elfMachine, []conditionAssertion{{conditionType: capev1.ResourcesHotUpdatedCondition, status: metav1.ConditionTrue, reason: capev1.ResourcesHotUpdatedReason}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
 		})
@@ -199,7 +199,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should expand the disk when size is not up to date", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			elfMachine.Spec.DiskGiB = 20
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
@@ -220,7 +220,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the vm volume"))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*withTaskVMVolume.TaskID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingVMDiskReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskReason}})
 		})
 	})
 
@@ -233,21 +233,22 @@ var _ = Describe("ElfMachineReconciler", func() {
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			err := reconciler.resizeVMVolume(ctx, machineContext, vmVolume, 10, capev1.VMProvisionedCondition)
 			Expect(err).NotTo(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingVMDiskReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskReason}})
 
 			vmVolume.EntityAsyncStatus = models.NewEntityAsyncStatus(models.EntityAsyncStatusUPDATING)
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskFailedReason, capiv1beta1.ConditionSeverityWarning, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMDiskFailedReason, "")
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext = newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			err = reconciler.resizeVMVolume(ctx, machineContext, vmVolume, 10, capev1.ResourcesHotUpdatedCondition)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for vm volume task done"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMDiskFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskFailedReason}})
 		})
 
 		It("should wait task done", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -259,7 +260,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			err := reconciler.resizeVMVolume(ctx, machineContext, vmVolume, 10, capev1.ResourcesHotUpdatedCondition)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the vm volume"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingVMDiskReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskReason}})
 
 			mockVMService.EXPECT().ResizeVMVolume(*vmVolume.ID, int64(10)).Return(nil, unexpectedError)
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
@@ -270,7 +271,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to trigger expand size from"))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*withTaskVMVolume.TaskID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMDiskFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskFailedReason}})
 
 			task = fake.NewTowerTask("")
 			withTaskVMVolume = fake.NewWithTaskVMVolume(vmVolume, task)
@@ -283,7 +284,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the vm volume"))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*withTaskVMVolume.TaskID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMDiskFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskFailedReason}})
 		})
 	})
 
@@ -307,7 +308,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should wait for node exists", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -322,7 +323,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should create agent job to expand root partition", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret, hostAgentJobsConfig)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -333,7 +334,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for job to complete"))
 			Expect(logBuffer.String()).To(ContainSubstring("expand-root-partition"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingRootPartitionReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingRootPartitionReason}})
 			var agentJob *agentv1.HostOperationJob
 			Eventually(func() error {
 				var err error
@@ -345,7 +346,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should retry when job failed", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			agentJob := hostagent.GenerateExpandRootPartitionJob(elfMachine, "", "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret, hostAgentJobsConfig)
@@ -356,7 +357,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for HostJob done"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingRootPartitionReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingRootPartitionReason}})
 
 			logBuffer.Reset()
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -367,7 +368,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob failed, will try again"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingRootPartitionFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingRootPartitionFailedReason}})
 
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
 			agentJobPatchSource = agentJob.DeepCopy()
@@ -385,7 +386,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should record job succeeded", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			agentJob := hostagent.GenerateExpandRootPartitionJob(elfMachine, "", "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -400,7 +401,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeTrue())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob succeeded"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingRootPartitionReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingRootPartitionReason}})
 		})
 	})
 
@@ -424,7 +425,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should wait for node exists", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -435,12 +437,13 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for node exists for host agent job"))
 			Expect(logBuffer.String()).To(ContainSubstring("restart-kubelet"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.RestartingKubeletReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.RestartingKubeletReason}})
 		})
 
 		It("should create agent job to restart kubelet", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret, hostAgentJobsConfig)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -451,7 +454,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for job to complete"))
 			Expect(logBuffer.String()).To(ContainSubstring("restart-kubelet"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.RestartingKubeletReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.RestartingKubeletReason}})
 			var agentJob *agentv1.HostOperationJob
 			Eventually(func() error {
 				var err error
@@ -463,7 +466,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should retry when job failed", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			agentJob := hostagent.GenerateRestartKubeletJob(elfMachine, "", "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
@@ -474,7 +478,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for HostJob done"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.RestartingKubeletReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.RestartingKubeletReason}})
 
 			logBuffer.Reset()
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -485,7 +489,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob failed, will try again after three minutes"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.RestartingKubeletFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.RestartingKubeletFailedReason}})
 
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
 			agentJobPatchSource = agentJob.DeepCopy()
@@ -503,7 +507,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should record job succeeded", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			agentJob := hostagent.GenerateRestartKubeletJob(elfMachine, "", "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -518,7 +523,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeTrue())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob succeeded"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.RestartingKubeletReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.RestartingKubeletReason}})
 		})
 	})
 	Context("reconcileNodeCPU", func() {
@@ -527,57 +532,60 @@ var _ = Describe("ElfMachineReconciler", func() {
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
 			for _, reason := range []string{"", capev1.ExpandingVMDiskReason, capev1.AddingVMNetworkDeviceReason} {
-				conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, reason, capiv1beta1.ConditionSeverityInfo, "")
+				if reason != "" {
+					capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, reason, "")
+				}
 				ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(ok).To(BeTrue())
-				Expect(conditionsv1beta1.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(reason))
+				Expect(capeconditions.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(reason))
 			}
 			elfMachine.Spec.NumCPUs = 0
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, "")
 			ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
 		})
 
 		It("should wait when NodeRef is missing", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
 			ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Waiting for NodeRef"))
-			Expect(conditionsv1beta1.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(capev1.WaitingForNodeCPUReadyReason))
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Waiting for NodeRef"))
+			Expect(capeconditions.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal(capev1.WaitingForNodeCPUReadyReason))
 		})
 
 		It("should keep the hot update incomplete when the workload client cannot be created", func() {
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: elfMachine.Name}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
 			ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 			Expect(err).To(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.WaitingForNodeCPUReadyReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Failed to create workload cluster client"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNodeCPUReadyReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Failed to create workload cluster client"))
 		})
 
 		It("should keep the hot update incomplete when the Node cannot be read", func() {
 			kubeConfigSecret, err := helpers.NewKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)
 			Expect(err).NotTo(HaveOccurred())
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: elfMachine.Name}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNodeCPUReadyReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.WaitingForNodeCPUReadyReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
 			ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 			Expect(apierrors.IsNotFound(err)).To(BeTrue())
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.WaitingForNodeCPUReadyReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Failed to get Node " + elfMachine.Name))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNodeCPUReadyReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(ContainSubstring("Failed to get Node " + elfMachine.Name))
 		})
 
 		DescribeTable("should check reported CPU capacity", func(capacity, observed string) {
@@ -593,15 +601,15 @@ var _ = Describe("ElfMachineReconciler", func() {
 				Expect(testEnv.PatchAndWait(ctx, node, nodePatchSource)).To(Succeed())
 			}
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: node.Name}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
 			ok, err := reconciler.reconcileNodeCPU(ctx, machineContext)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeFalse())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNodeCPUReadyReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal("Node CPU is below ElfMachine: expected 8, observed " + observed))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNodeCPUReadyReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(Equal("Node CPU is below ElfMachine: expected 8, observed " + observed))
 		},
 			Entry("CPU has not expanded", "4", "4"),
 			Entry("CPU capacity is absent", "", "<missing>"),
@@ -635,13 +643,14 @@ var _ = Describe("ElfMachineReconciler", func() {
 			ok, err := reconciler.reconcileVMCPUAndMemory(ctx, machineCtx, vm)
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingVMComputeResourcesReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMComputeResourcesReason}})
 		})
 
 		It("should wait task done", func() {
 			vm := fake.NewTowerVMFromElfMachine(elfMachine)
 			elfMachine.Spec.MemoryMiB += 1
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineCtx := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -653,7 +662,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the VM to be updated CPU and memory"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ExpandingVMComputeResourcesReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMComputeResourcesReason}})
 
 			logBuffer.Reset()
 			inMemoryCache.Flush()
@@ -664,7 +673,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to trigger update CPU and memory for VM"))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMComputeResourcesFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMComputeResourcesFailedReason}})
 
 			logBuffer.Reset()
 			inMemoryCache.Flush()
@@ -677,13 +686,12 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the VM to be updated CPU and memory"))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMComputeResourcesFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMComputeResourcesFailedReason}})
 		})
 	})
 
 	Context("reconcieVMNetworkDevices", func() {
 		BeforeEach(func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, "", capiv1beta1.ConditionSeverityInfo, "")
 			var err error
 			kubeConfigSecret, err = helpers.NewKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)
 			Expect(err).ShouldNot(HaveOccurred())
@@ -703,6 +711,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should return false and record event when VM has no network devices", func() {
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.WaitingForNetworkAddressesReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -725,7 +735,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(<-eventRecorder.Events).To(Equal("Warning VMNetworkDevicesNotFound no network devices found for VM " + *vm.Name))
 			// The network status is kept as is, so that the nics can be reconciled after the VM network devices are ready.
 			Expect(machineContext.ElfMachine.Status.Network).To(Equal([]capev1.NetworkStatus{{IPAddrs: []string{"127.0.0.1"}}}))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, ""}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 
 			// empty (non-nil) vmNics.
 			logBuffer.Reset()
@@ -746,7 +756,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should reconcie vm network devices when vm nic is missing IP address", func() {
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNetworkAddressesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.WaitingForNetworkAddressesReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -766,7 +777,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("waiting for the vm network device"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 		})
 
 		It("should reconcie vm network devices when vm nic is ready", func() {
@@ -796,7 +807,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(elfMachine.Status.Network).To(BeEmpty())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.AddingVMNetworkDeviceReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.AddingVMNetworkDeviceReason}})
 
 			vlan := fake.NewVlan()
 			newNic := &models.VMNicParams{
@@ -814,7 +825,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to trigger add new nics to vm"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.AddingVMNetworkDeviceFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.AddingVMNetworkDeviceFailedReason}})
 
 			task := fake.NewTowerTask(models.TaskStatusEXECUTING)
 			withTaskVM := fake.NewWithTaskVM(vm, task)
@@ -825,7 +836,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.AddingVMNetworkDeviceReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.AddingVMNetworkDeviceReason}})
 
 			vmNic := fake.NewVMNic()
 			vmNics := []*models.VMNic{vmNic}
@@ -856,7 +867,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should not set network config when expected network devices is <= the status network devices", func() {
 			elfMachine.Status.Network = nil
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -869,7 +881,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 		It("should not set network config when expected network devices is <= the vm nics", func() {
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -878,7 +891,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("The expected number of network devices is not equal to the number of vm nics"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.SettingVMNetworkDeviceConfigFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigFailedReason}})
 		})
 
 		It("should wait for network mac address", func() {
@@ -887,7 +900,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			vmNic2.MacAddress = nil
 			vmNics := []*models.VMNic{vmNic1, vmNic2}
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -896,14 +910,15 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the vm network device 1 mac address"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkMacAddressReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkMacAddressReason}})
 		})
 
 		It("should wait for node exists", func() {
 			nic1 := fake.NewVMNic()
 			nic2 := fake.NewVMNic()
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -913,7 +928,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for node exists for host agent job"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.SettingVMNetworkDeviceConfigReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigReason}})
 		})
 
 		It("should create agent job to set network device config", func() {
@@ -922,7 +937,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			macTypes := []hostagent.MacType{{Mac: *nic1.MacAddress}, {Mac: *nic2.MacAddress}}
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret, hostAgentJobsConfig)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -932,7 +948,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for job to complete"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.SettingVMNetworkDeviceConfigReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigReason}})
 			Eventually(func(g Gomega) {
 				agentJob, err := hostagent.GetHostJob(ctx, testEnv.Client, elfMachine.Namespace, hostagent.GetSetNetworkDeviceConfigJobName(elfMachine, macTypes))
 				g.Expect(err).NotTo(HaveOccurred())
@@ -946,7 +962,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			macTypes := []hostagent.MacType{{Mac: *nic1.MacAddress}, {Mac: *nic2.MacAddress}}
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			agentJob := hostagent.GenerateSetNetworkDeviceConfigJob(elfMachine, "", macTypes, "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, kubeConfigSecret, hostAgentJobsConfig)
@@ -957,7 +974,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for HostJob done"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.SettingVMNetworkDeviceConfigReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigReason}})
 
 			logBuffer.Reset()
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -968,7 +985,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob failed, will try again after three minutes"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.SettingVMNetworkDeviceConfigFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigFailedReason}})
 
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
 			agentJobPatchSource = agentJob.DeepCopy()
@@ -991,7 +1008,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			macTypes := []hostagent.MacType{{Mac: *nic1.MacAddress}, {Mac: *nic2.MacAddress}}
 			elfMachine.Spec.Network.Devices = append(elfMachine.Spec.Network.Devices, capev1.NetworkDeviceSpec{NetworkType: capev1.NetworkTypeIPV4})
 			machine.Status.NodeRef = capiv1.MachineNodeReference{Name: "test-node"}
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.AddingVMNetworkDeviceReason, "")
 			agentJob := hostagent.GenerateSetNetworkDeviceConfigJob(elfMachine, "", macTypes, "test-node")
 			Expect(testEnv.CreateAndWait(ctx, agentJob)).NotTo(HaveOccurred())
 			Expect(testEnv.Get(ctx, client.ObjectKey{Namespace: agentJob.Namespace, Name: agentJob.Name}, agentJob)).NotTo(HaveOccurred())
@@ -1006,7 +1024,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeTrue())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("HostJob succeeded"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.SettingVMNetworkDeviceConfigReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.SettingVMNetworkDeviceConfigReason}})
 		})
 	})
 })
