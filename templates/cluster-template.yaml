@@ -19,14 +19,14 @@ spec:
     apiGroup: controlplane.cluster.x-k8s.io
     name: "${CLUSTER_NAME}-control-plane"
 ---
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
 kind: ElfCluster
 metadata:
   name: "${CLUSTER_NAME}"
   namespace: "${NAMESPACE}"
 spec:
   cluster: "${ELF_CLUSTER}"
-  tower:
+  cloud:
     secretRef:
       name: "${TOWER_SECRET_NAME}"
       namespace: "${TOWER_SECRET_NAMESPACE}"
@@ -36,7 +36,7 @@ spec:
   vmGracefulShutdown: ${VM_GRACEFUL_SHUTDOWN:=false}
 
 ---
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
 kind: ElfMachineTemplate
 metadata:
   name: "${CLUSTER_NAME}-control-plane"
@@ -278,7 +278,7 @@ spec:
       #!     exit 1
       #!   fi
 ---
-apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
 kind: ElfMachineTemplate
 metadata:
   name: "${CLUSTER_NAME}-worker"

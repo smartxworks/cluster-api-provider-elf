@@ -18,6 +18,7 @@ package fake
 
 import (
 	agentv1 "github.com/smartxworks/host-config-agent-api/api/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	cgscheme "k8s.io/client-go/kubernetes/scheme"
@@ -25,10 +26,12 @@ import (
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 )
 
@@ -62,10 +65,39 @@ func NewControllerManagerContext(initObjects ...client.Object) *context.Controll
 	utilruntime.Must(capev1.AddToScheme(scheme))
 	utilruntime.Must(agentv1.AddToScheme(scheme))
 
+	// Start controller tests after the standard finalizer and pause-condition initialization step.
+	clientObjects := make([]client.Object, 0, len(initObjects))
+	for _, object := range initObjects {
+		objectCopy := object.DeepCopyObject().(client.Object)
+		switch objectCopy := objectCopy.(type) {
+		case *capev1.ElfCluster:
+			if objectCopy.DeletionTimestamp.IsZero() {
+				ctrlutil.AddFinalizer(objectCopy, capev1.ClusterFinalizer)
+			}
+			conditions.Set(objectCopy, metav1.Condition{
+				Type:               capiv1.PausedCondition,
+				Status:             metav1.ConditionFalse,
+				Reason:             capiv1.NotPausedReason,
+				ObservedGeneration: objectCopy.Generation,
+			})
+		case *capev1.ElfMachine:
+			if objectCopy.DeletionTimestamp.IsZero() {
+				ctrlutil.AddFinalizer(objectCopy, capev1.MachineFinalizer)
+			}
+			conditions.Set(objectCopy, metav1.Condition{
+				Type:               capiv1.PausedCondition,
+				Status:             metav1.ConditionFalse,
+				Reason:             capiv1.NotPausedReason,
+				ObservedGeneration: objectCopy.Generation,
+			})
+		}
+		clientObjects = append(clientObjects, objectCopy)
+	}
+
 	clientWithObjects := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(
 		&capev1.ElfCluster{},
 		&capev1.ElfMachine{},
-	).WithObjects(initObjects...).Build()
+	).WithObjects(clientObjects...).Build()
 
 	return &context.ControllerManagerContext{
 		Client:                  clientWithObjects,

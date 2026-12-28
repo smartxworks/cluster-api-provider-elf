@@ -12,6 +12,7 @@ webhooks:
       namespace: system
       path: /mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachine
   failurePolicy: Fail
+  matchPolicy: Exact
   name: mutation.elfmachine.infrastructure.x-k8s.io
   rules:
   - apiGroups:
@@ -32,12 +33,55 @@ webhooks:
       namespace: system
       path: /mutate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate
   failurePolicy: Fail
+  matchPolicy: Exact
   name: mutation.elfmachinetemplate.infrastructure.x-k8s.io
   rules:
   - apiGroups:
     - infrastructure.cluster.x-k8s.io
     apiVersions:
     - v1beta1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - elfmachinetemplates
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1beta2-elfmachine
+  failurePolicy: Fail
+  matchPolicy: Exact
+  name: mutation.elfmachine.v1beta2.infrastructure.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1beta2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - elfmachines
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /mutate-infrastructure-cluster-x-k8s-io-v1beta2-elfmachinetemplate
+  failurePolicy: Fail
+  matchPolicy: Exact
+  name: mutation.elfmachinetemplate.v1beta2.infrastructure.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1beta2
     operations:
     - CREATE
     - UPDATE
@@ -58,6 +102,7 @@ webhooks:
       namespace: system
       path: /validate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachine
   failurePolicy: Fail
+  matchPolicy: Exact
   name: validation.elfmachine.infrastructure.x-k8s.io
   rules:
   - apiGroups:
@@ -78,12 +123,55 @@ webhooks:
       namespace: system
       path: /validate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate
   failurePolicy: Fail
+  matchPolicy: Exact
   name: validation.elfmachinetemplate.infrastructure.x-k8s.io
   rules:
   - apiGroups:
     - infrastructure.cluster.x-k8s.io
     apiVersions:
     - v1beta1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - elfmachinetemplates
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1beta2-elfmachine
+  failurePolicy: Fail
+  matchPolicy: Exact
+  name: validation.elfmachine.v1beta2.infrastructure.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1beta2
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - elfmachines
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /validate-infrastructure-cluster-x-k8s-io-v1beta2-elfmachinetemplate
+  failurePolicy: Fail
+  matchPolicy: Exact
+  name: validation.elfmachinetemplate.v1beta2.infrastructure.x-k8s.io
+  rules:
+  - apiGroups:
+    - infrastructure.cluster.x-k8s.io
+    apiVersions:
+    - v1beta2
     operations:
     - CREATE
     - UPDATE

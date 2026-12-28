@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package webhooks
+package v1beta1
 
 import (
 	goctx "context"
@@ -26,7 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
 	annotationsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/annotations"
 )
 
@@ -41,34 +41,34 @@ const (
 )
 
 func (v *ElfMachineValidator) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr, &capev1.ElfMachine{}).
+	return ctrl.NewWebhookManagedBy(mgr, &capev1beta1.ElfMachine{}).
 		WithValidator(v).
 		Complete()
 }
 
-//+kubebuilder:webhook:path=/validate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachine,mutating=false,failurePolicy=fail,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachines,verbs=create;update,versions=v1beta1,name=validation.elfmachine.infrastructure.x-k8s.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:path=/validate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachine,mutating=false,failurePolicy=fail,matchPolicy=Exact,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachines,verbs=create;update,versions=v1beta1,name=validation.elfmachine.infrastructure.x-k8s.io,admissionReviewVersions=v1
 
 // ElfMachineValidator implements a validation webhook for ElfMachine.
 type ElfMachineValidator struct {
 	client.Client
 }
 
-var _ admission.Validator[*capev1.ElfMachine] = &ElfMachineValidator{}
+var _ admission.Validator[*capev1beta1.ElfMachine] = &ElfMachineValidator{}
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type.
-func (v *ElfMachineValidator) ValidateCreate(ctx goctx.Context, obj *capev1.ElfMachine) (admission.Warnings, error) {
+func (v *ElfMachineValidator) ValidateCreate(ctx goctx.Context, obj *capev1beta1.ElfMachine) (admission.Warnings, error) {
 	return nil, nil
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
-func (v *ElfMachineValidator) ValidateUpdate(ctx goctx.Context, oldElfMachine, elfMachine *capev1.ElfMachine) (admission.Warnings, error) {
+func (v *ElfMachineValidator) ValidateUpdate(ctx goctx.Context, oldElfMachine, elfMachine *capev1beta1.ElfMachine) (admission.Warnings, error) {
 	var allErrs field.ErrorList
 
 	elfMachineTemplateName := annotationsutil.GetTemplateClonedFromName(elfMachine)
 	if elfMachineTemplateName != "" {
 		// If the ElfMachine was created using ElfMachineTemplate. ElfMachine's
 		// resources should be the same as this ElfMachineTemplate.
-		var elfMachineTemplate capev1.ElfMachineTemplate
+		var elfMachineTemplate capev1beta1.ElfMachineTemplate
 		if err := v.Get(ctx, client.ObjectKey{
 			Namespace: elfMachine.Namespace,
 			Name:      annotationsutil.GetTemplateClonedFromName(elfMachine),
@@ -108,6 +108,6 @@ func (v *ElfMachineValidator) ValidateUpdate(ctx goctx.Context, oldElfMachine, e
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type.
-func (v *ElfMachineValidator) ValidateDelete(ctx goctx.Context, obj *capev1.ElfMachine) (admission.Warnings, error) {
+func (v *ElfMachineValidator) ValidateDelete(ctx goctx.Context, obj *capev1beta1.ElfMachine) (admission.Warnings, error) {
 	return nil, nil
 }

@@ -23,13 +23,12 @@ import (
 	"github.com/smartxworks/cloudtower-go-sdk/v2/models"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/ptr"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 )
 
 // selectHostAndGPUsForVM returns the host running the virtual machine
@@ -56,13 +55,16 @@ func (r *ElfMachineReconciler) selectHostAndGPUsForVM(ctx goctx.Context, machine
 	var availableHosts service.Hosts
 	defer func() {
 		if reterr != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.SelectingGPUFailedReason, capiv1beta1.ConditionSeverityError, "%s", reterr.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.SelectingGPUFailedReason, reterr.Error())
 		} else if rethost == nil {
 			if availableHosts.Len() == 0 {
-				conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForELFClusterWithSufficientMemoryReason, capiv1beta1.ConditionSeverityWarning, "")
+				capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+					capev1.WaitingForELFClusterWithSufficientMemoryReason, "")
 				log.V(1).Info("Waiting for enough available hosts")
 			} else {
-				conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForAvailableHostWithEnoughGPUsReason, capiv1beta1.ConditionSeverityInfo, "")
+				capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+					capev1.WaitingForAvailableHostWithEnoughGPUsReason, "")
 				log.V(1).Info("No host with the required GPU devices for the virtual machine, so wait for enough available hosts")
 			}
 		}
@@ -270,7 +272,7 @@ func (r *ElfMachineReconciler) reconcileGPUDevices(ctx goctx.Context, machineCtx
 	}
 
 	// If the GPU devices are already in use, remove the GPU devices first and then reselect the new GPU devices.
-	message := conditionsv1beta1.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)
+	message := capeconditions.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)
 	if service.IsGPUAssignFailed(message) || service.IsVGPUInsufficientError(message) {
 		log.Info("GPU devices of the host are not sufficient and the virtual machine cannot be started, so remove the GPU devices and reallocate.")
 
@@ -317,14 +319,15 @@ func (r *ElfMachineReconciler) addGPUDevicesForVM(ctx goctx.Context, machineCtx 
 
 	task, err := machineCtx.VMService.AddGPUDevices(machineCtx.ElfMachine.Status.VMRef, gpuDeviceInfos)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.AttachingGPUFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.AttachingGPUFailedReason, err.Error())
 
 		unlockGPUDevicesLockedByVM(machineCtx.GetElfClusterID(), machineCtx.ElfMachine.Name)
 
 		return false, errors.Wrapf(err, "failed to trigger attaching GPU devices for VM %s", machineCtx.ElfMachine.Status.VMRef)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, "")
 
 	machineCtx.ElfMachine.SetTask(*task.ID)
 
@@ -363,15 +366,16 @@ func (r *ElfMachineReconciler) removeVMGPUDevices(ctx goctx.Context, machineCtx 
 	if err != nil {
 		// If the GPU/vGPU is removed due to insufficient GPU/vGPU,
 		// the original error message will not be overwritten if the remove fails.
-		message := conditionsv1beta1.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)
+		message := capeconditions.GetMessage(machineCtx.ElfMachine, capev1.VMProvisionedCondition)
 		if !service.IsGPUAssignFailed(message) && !service.IsVGPUInsufficientError(message) {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.DetachingGPUFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+				capev1.DetachingGPUFailedReason, err.Error())
 		}
 
 		return errors.Wrapf(err, "failed to trigger detaching stale GPU devices for VM %s", machineCtx.ElfMachine.Status.VMRef)
 	}
 
-	conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, capiv1beta1.ConditionSeverityInfo, "")
+	capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.UpdatingReason, "")
 
 	machineCtx.ElfMachine.SetTask(*task.ID)
 

@@ -42,7 +42,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 )
 
 var lastGCTime = time.Now()
@@ -196,10 +196,9 @@ func ClearClientCache() {
 	lastGCTime = time.Now()
 }
 
-// GetTowerClientConfig returns the TowerClientConfig from either the inline
-// tower config or the referenced Secret. Configs parsed from Secrets are
-// deliberately not cached so changes to the cloudtower.yaml are always picked
-// up on the next call.
+// GetTowerClientConfig returns the TowerClientConfig from the referenced
+// Secret. Configs parsed from Secrets are deliberately not cached so changes
+// to the cloudtower.yaml are always picked up on the next call.
 func GetTowerClientConfig(ctx goctx.Context, k8sClient client.Client, secretKey apitypes.NamespacedName) (capev1.TowerClientConfig, error) {
 	value, err, _ := towerSecretConfigGroup.Do(secretKey.String(), func() (interface{}, error) {
 		var secret corev1.Secret
