@@ -429,4 +429,479 @@ spec:
             type: object
         type: object
     served: true
+    storage: false
+  - name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: ElfMachineTemplate is the Schema for the elfmachinetemplates
+          API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ElfMachineTemplateSpec defines the desired state of ElfMachineTemplate.
+            properties:
+              template:
+                description: ElfMachineTemplateResource describes the data needed
+                  to create an ElfMachine from a template.
+                properties:
+                  metadata:
+                    description: ObjectMeta contains metadata applied to machines
+                      created from this template.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: Spec is the specification of the desired behavior
+                      of the machine.
+                    properties:
+                      cloneMode:
+                        default: FastClone
+                        description: CloneMode is the type of clone operation used
+                          to clone a VM from a template.
+                        enum:
+                        - FullClone
+                        - FastClone
+                        type: string
+                      diskGiB:
+                        format: int32
+                        type: integer
+                      failureDomain:
+                        description: |-
+                          FailureDomain is the failure domain unique identifier this Machine should be attached to, as defined in Cluster API.
+                          For this infrastructure provider, the name is equivalent to the name of the ElfDeploymentZone.
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                      failureDomains:
+                        description: FailureDomains is a list of failure domain objects.
+                        items:
+                          description: CloudFailureDomain contains data to identify
+                            and configure a failure domain.
+                          properties:
+                            computeCluster:
+                              description: computeCluster as the failure domain
+                              minLength: 1
+                              type: string
+                            hostNamePrefix:
+                              description: HostNamePrefix is the prefix of the hostname
+                                for nodes in this failure domain.
+                              maxLength: 57
+                              minLength: 1
+                              pattern: ^[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?)*$
+                              type: string
+                            network:
+                              description: Network is the network configuration.
+                              properties:
+                                devices:
+                                  description: Devices is the list of network devices
+                                    used by the virtual machine.
+                                  items:
+                                    description: |-
+                                      NetworkDeviceSpec defines the network configuration for a virtual machine's
+                                      network device.
+                                    properties:
+                                      addressesFromPools:
+                                        description: |-
+                                          AddressesFromPools is a list of IPAddressPools that should be assigned
+                                          to IPAddressClaims.
+                                        items:
+                                          description: |-
+                                            TypedLocalObjectReference contains enough information to let you locate the
+                                            typed referenced object inside the same namespace.
+                                          properties:
+                                            apiGroup:
+                                              description: |-
+                                                APIGroup is the group for the resource being referenced.
+                                                If APIGroup is not specified, the specified Kind must be in the core API group.
+                                                For any other third-party types, APIGroup is required.
+                                              type: string
+                                            kind:
+                                              description: Kind is the type of resource
+                                                being referenced
+                                              type: string
+                                            name:
+                                              description: Name is the name of resource
+                                                being referenced
+                                              type: string
+                                          required:
+                                          - kind
+                                          - name
+                                          type: object
+                                          x-kubernetes-map-type: atomic
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                      defaultRoute:
+                                        description: |-
+                                          DefaultRoute indicates whether this network device should be used for
+                                          the virtual machine's default route.
+                                          When true, the gateway from this device will be used as the default route.
+                                          Only one device should typically be set to true.
+                                        type: boolean
+                                      ipAddrs:
+                                        description: |-
+                                          IPAddrs is a list of one or more IPv4 and/or IPv6 addresses to assign
+                                          to this device.
+                                          Required when DHCP4 and DHCP6 are both false.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                      macAddr:
+                                        description: |-
+                                          MACAddr is the MAC address used by this device.
+                                          It is generally a good idea to omit this field and allow a MAC address
+                                          to be generated.
+                                        type: string
+                                      nameservers:
+                                        description: |-
+                                          Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                                          nameservers.
+                                          Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                      netmask:
+                                        description: |-
+                                          Netmask is the subnet mask used by this device.
+                                          Required when DHCP4 is false.
+                                        type: string
+                                      networkType:
+                                        description: NetworkType is the VM network
+                                          type.
+                                        enum:
+                                        - NONE
+                                        - IPV4
+                                        - IPV4_DHCP
+                                        type: string
+                                      routes:
+                                        description: Required when DHCP4 is false.
+                                        items:
+                                          description: |-
+                                            NetworkDeviceRouteSpec defines the network configuration for a virtual machine's
+                                            network device route.
+                                          properties:
+                                            gateway:
+                                              description: Gateway is the IPv4 gateway
+                                                used by this route.
+                                              type: string
+                                            netmask:
+                                              description: Netmask is the subnet mask
+                                                used by this route.
+                                              type: string
+                                            network:
+                                              description: Network is the route network
+                                                address.
+                                              type: string
+                                          type: object
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                      vlan:
+                                        description: Vlan is the virtual LAN used
+                                          by the virtual machine.
+                                        type: string
+                                    required:
+                                    - networkType
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                nameservers:
+                                  description: |-
+                                    Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                                    nameservers.
+                                    Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                preferredAPIServerCidr:
+                                  description: |-
+                                    PreferredAPIServeCIDR is the preferred CIDR for the Kubernetes API
+                                    server endpoint on this machine
+                                  type: string
+                              type: object
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      gpuDevices:
+                        description: GPUDevices is the list of physical GPUs used
+                          by the virtual machine.
+                        items:
+                          description: GPUPassthroughDeviceSpec defines virtual machine's
+                            GPU configuration.
+                          properties:
+                            count:
+                              default: 1
+                              description: Count is the number of GPU. Defaults to
+                                1.
+                              format: int32
+                              minimum: 1
+                              type: integer
+                            model:
+                              description: Model is the model name of a physical GPU,
+                                e.g. 'A16'.
+                              minLength: 1
+                              type: string
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      ha:
+                        type: boolean
+                      haPriority:
+                        description: Defaults to MEDIUM.
+                        enum:
+                        - LOW
+                        - MEDIUM
+                        - HIGH
+                        type: string
+                      host:
+                        description: |-
+                          Host is a unique identifier for a ELF host.
+                          Required when cloneMode is FullClone.
+                          Defaults to AUTO_SCHEDULE.
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                      hostNamePrefix:
+                        description: HostNamePrefix is the prefix of the hostname
+                          for nodes in this machine.
+                        maxLength: 57
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[-A-Za-z0-9]*[A-Za-z0-9])?)*$
+                        type: string
+                      memoryMiB:
+                        format: int64
+                        type: integer
+                      network:
+                        description: Network is the network configuration for this
+                          machine's VM.
+                        properties:
+                          devices:
+                            description: Devices is the list of network devices used
+                              by the virtual machine.
+                            items:
+                              description: |-
+                                NetworkDeviceSpec defines the network configuration for a virtual machine's
+                                network device.
+                              properties:
+                                addressesFromPools:
+                                  description: |-
+                                    AddressesFromPools is a list of IPAddressPools that should be assigned
+                                    to IPAddressClaims.
+                                  items:
+                                    description: |-
+                                      TypedLocalObjectReference contains enough information to let you locate the
+                                      typed referenced object inside the same namespace.
+                                    properties:
+                                      apiGroup:
+                                        description: |-
+                                          APIGroup is the group for the resource being referenced.
+                                          If APIGroup is not specified, the specified Kind must be in the core API group.
+                                          For any other third-party types, APIGroup is required.
+                                        type: string
+                                      kind:
+                                        description: Kind is the type of resource
+                                          being referenced
+                                        type: string
+                                      name:
+                                        description: Name is the name of resource
+                                          being referenced
+                                        type: string
+                                    required:
+                                    - kind
+                                    - name
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                defaultRoute:
+                                  description: |-
+                                    DefaultRoute indicates whether this network device should be used for
+                                    the virtual machine's default route.
+                                    When true, the gateway from this device will be used as the default route.
+                                    Only one device should typically be set to true.
+                                  type: boolean
+                                ipAddrs:
+                                  description: |-
+                                    IPAddrs is a list of one or more IPv4 and/or IPv6 addresses to assign
+                                    to this device.
+                                    Required when DHCP4 and DHCP6 are both false.
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                macAddr:
+                                  description: |-
+                                    MACAddr is the MAC address used by this device.
+                                    It is generally a good idea to omit this field and allow a MAC address
+                                    to be generated.
+                                  type: string
+                                nameservers:
+                                  description: |-
+                                    Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                                    nameservers.
+                                    Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                netmask:
+                                  description: |-
+                                    Netmask is the subnet mask used by this device.
+                                    Required when DHCP4 is false.
+                                  type: string
+                                networkType:
+                                  description: NetworkType is the VM network type.
+                                  enum:
+                                  - NONE
+                                  - IPV4
+                                  - IPV4_DHCP
+                                  type: string
+                                routes:
+                                  description: Required when DHCP4 is false.
+                                  items:
+                                    description: |-
+                                      NetworkDeviceRouteSpec defines the network configuration for a virtual machine's
+                                      network device route.
+                                    properties:
+                                      gateway:
+                                        description: Gateway is the IPv4 gateway used
+                                          by this route.
+                                        type: string
+                                      netmask:
+                                        description: Netmask is the subnet mask used
+                                          by this route.
+                                        type: string
+                                      network:
+                                        description: Network is the route network
+                                          address.
+                                        type: string
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                vlan:
+                                  description: Vlan is the virtual LAN used by the
+                                    virtual machine.
+                                  type: string
+                              required:
+                              - networkType
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          nameservers:
+                            description: |-
+                              Nameservers is a list of IPv4 and/or IPv6 addresses used as DNS
+                              nameservers.
+                              Please note that Linux allows only three nameservers (https://linux.die.net/man/5/resolv.conf).
+                            items:
+                              type: string
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          preferredAPIServerCidr:
+                            description: |-
+                              PreferredAPIServeCIDR is the preferred CIDR for the Kubernetes API
+                              server endpoint on this machine
+                            type: string
+                        type: object
+                      numCPUS:
+                        description: |-
+                          NumCPUs is the number of virtual processors in a VM.
+                          Defaults to the analogue property value in the template from which this
+                          machine is cloned.
+                        format: int32
+                        type: integer
+                      numCoresPerSocket:
+                        description: |-
+                          NumCoresPerSocket is the number of cores among which to distribute CPUs
+                          in this VM.
+                        format: int32
+                        type: integer
+                      osType:
+                        default: LINUX
+                        description: OSType is the operation system type of the virtual
+                          machine.
+                        enum:
+                        - LINUX
+                        - WINDOWS
+                        type: string
+                      providerID:
+                        description: |-
+                          ProviderID is the virtual machine's UUID formatted as
+                          elf://f0f6f65d-0786-4170-9ab9-d02187a61ad6
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                      template:
+                        description: Template is the name or ID of the template used
+                          to clone new machines.
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                      vgpuDevices:
+                        description: VGPUDevices is the list of virtual GPUs used
+                          by the virtual machine.
+                        items:
+                          description: VGPUDeviceSpec defines virtual machine's VGPU
+                            configuration.
+                          properties:
+                            count:
+                              default: 1
+                              description: Count is the number of vGPU. Defaults to
+                                1.
+                              format: int32
+                              minimum: 1
+                              type: integer
+                            type:
+                              description: Type is the type name of a virtual GPU,
+                                e.g. 'NVIDIA A16-16A'.
+                              minLength: 1
+                              type: string
+                          required:
+                          - type
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - template
+                    type: object
+                required:
+                - spec
+                type: object
+            type: object
+        type: object
+    served: true
     storage: true

@@ -28,7 +28,6 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/pkg/errors"
 	"github.com/smartxworks/cloudtower-go-sdk/v2/models"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
@@ -42,11 +41,12 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service/mock_services"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	"github.com/smartxworks/cluster-api-provider-elf/test/fake"
 )
 
@@ -74,7 +74,7 @@ var _ = Describe("ElfClusterReconciler", func() {
 		// mock
 		mockCtrl = gomock.NewController(GinkgoT())
 		mockVMService = mock_services.NewMockVMService(mockCtrl)
-		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 			return mockVMService, nil
 		}
 	})
@@ -112,7 +112,8 @@ var _ = Describe("ElfClusterReconciler", func() {
 			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: capiutil.ObjectKey(elfCluster)})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.RequeueAfter).To(BeZero())
-			Expect(logBuffer.String()).To(ContainSubstring("ElfCluster linked to a cluster that is paused"))
+			Expect(reconciler.Client.Get(ctx, capiutil.ObjectKey(elfCluster), elfCluster)).To(Succeed())
+			expectConditions(elfCluster, []conditionAssertion{{capiv1.PausedCondition, metav1.ConditionTrue, capiv1.PausedReason}})
 		})
 
 		It("should add finalizer to the elfcluster", func() {
@@ -132,12 +133,12 @@ var _ = Describe("ElfClusterReconciler", func() {
 			reconciler := &ElfClusterReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			_, _ = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: elfClusterKey})
 			Expect(reconciler.Client.Get(ctx, elfClusterKey, elfCluster)).To(Succeed())
-			Expect(elfCluster.Status.Ready).To(BeTrue())
+			Expect(elfCluster.Status.Initialization.Provisioned).To(HaveValue(BeTrue()))
 			Expect(elfCluster.Finalizers).To(ContainElement(capev1.ClusterFinalizer))
 			expectConditions(elfCluster, []conditionAssertion{
-				{conditionType: capiv1beta1.ReadyCondition, status: corev1.ConditionTrue},
-				{conditionType: capev1.ControlPlaneEndpointReadyCondition, status: corev1.ConditionTrue},
-				{conditionType: capev1.TowerAvailableCondition, status: corev1.ConditionTrue},
+				{conditionType: capiv1.ReadyCondition, status: metav1.ConditionTrue, reason: capiv1.ReadyReason},
+				{conditionType: capev1.ControlPlaneEndpointReadyCondition, status: metav1.ConditionTrue, reason: capev1.ControlPlaneEndpointReadyReason},
+				{conditionType: capev1.TowerAvailableCondition, status: metav1.ConditionTrue, reason: capev1.TowerAvailableReason},
 			})
 		})
 
@@ -152,10 +153,11 @@ var _ = Describe("ElfClusterReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("The ControlPlaneEndpoint of ElfCluster is not set"))
 			Expect(reconciler.Client.Get(ctx, capiutil.ObjectKey(elfCluster), elfCluster)).To(Succeed())
 			expectConditions(elfCluster, []conditionAssertion{
-				{capiv1beta1.ReadyCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForVIPReason},
-				{capev1.ControlPlaneEndpointReadyCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForVIPReason},
-				{conditionType: capev1.TowerAvailableCondition, status: corev1.ConditionTrue},
+				{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason},
+				{capev1.ControlPlaneEndpointReadyCondition, metav1.ConditionFalse, capev1.WaitingForVIPReason},
+				{conditionType: capev1.TowerAvailableCondition, status: metav1.ConditionTrue, reason: capev1.TowerAvailableReason},
 			})
+			Expect(capeconditions.GetMessage(elfCluster, capiv1.ReadyCondition)).To(ContainSubstring(capev1.WaitingForVIPReason))
 		})
 	})
 
@@ -221,7 +223,7 @@ var _ = Describe("ElfClusterReconciler", func() {
 		})
 
 		It("should delete failed when tower is out of service", func() {
-			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 				return mockVMService, errors.New("get vm service failed")
 			}
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster)
@@ -234,10 +236,14 @@ var _ = Describe("ElfClusterReconciler", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(reconciler.Client.Get(ctx, elfClusterKey, elfCluster)).To(Succeed())
 			Expect(elfCluster.Finalizers).To(ContainElement(capev1.ClusterFinalizer))
+			expectConditions(elfCluster, []conditionAssertion{
+				{capev1.TowerAvailableCondition, metav1.ConditionFalse, capev1.TowerUnreachableReason},
+				{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason},
+			})
 		})
 
 		It("should force delete when tower is out of service and cluster need to force delete", func() {
-			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 				return mockVMService, errors.New("get vm service failed")
 			}
 			elfCluster.Annotations = map[string]string{
@@ -278,16 +284,16 @@ var _ = Describe("ElfClusterReconciler", func() {
 			mockVMService.EXPECT().CleanUnusedLabels(keys).Return(nil, unexpectedError)
 			reconciler := &ElfClusterReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			reconciler.cleanOrphanLabels(ctx, clusterCtx)
-			Expect(logBuffer.String()).To(ContainSubstring("Warning: failed to clean orphan labels in Tower " + elfCluster.Spec.Tower.String()))
+			Expect(logBuffer.String()).To(ContainSubstring("Warning: failed to clean orphan labels in Tower " + elfCluster.Spec.Cloud.String()))
 
 			logBuffer.Reset()
 			mockVMService.EXPECT().CleanUnusedLabels(keys).Return(nil, nil)
 			reconciler.cleanOrphanLabels(ctx, clusterCtx)
-			Expect(logBuffer.String()).To(ContainSubstring(fmt.Sprintf("Labels of Tower %s are cleaned successfully", elfCluster.Spec.Tower.String())))
+			Expect(logBuffer.String()).To(ContainSubstring(fmt.Sprintf("Labels of Tower %s are cleaned successfully", elfCluster.Spec.Cloud.String())))
 
 			logBuffer.Reset()
 			reconciler.cleanOrphanLabels(ctx, clusterCtx)
-			Expect(logBuffer.String()).NotTo(ContainSubstring(fmt.Sprintf("Cleaning orphan labels in Tower %s created by CAPE", elfCluster.Spec.Tower.String())))
+			Expect(logBuffer.String()).NotTo(ContainSubstring(fmt.Sprintf("Cleaning orphan labels in Tower %s created by CAPE", elfCluster.Spec.Cloud.String())))
 		})
 	})
 
@@ -373,9 +379,10 @@ var _ = Describe("ElfClusterReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for ElfMachineTemplate to be created"))
 		})
 
-		It("should set FailureDomains on ElfCluster from ElfMachineTemplate", func() {
+		It("should publish unique failure domains in name order", func() {
 			emt := fake.NewElfMachineTemplate()
 			emt.Spec.Template.Spec.FailureDomains = []capev1.CloudFailureDomain{
+				{ComputeCluster: "cluster2"},
 				{ComputeCluster: "cluster1"},
 				{ComputeCluster: "cluster2"},
 			}
@@ -393,8 +400,8 @@ var _ = Describe("ElfClusterReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
 			Expect(elfCluster.Status.FailureDomains).To(HaveLen(2))
-			Expect(elfCluster.Status.FailureDomains).To(HaveKey("cluster1"))
-			Expect(elfCluster.Status.FailureDomains).To(HaveKey("cluster2"))
+			Expect(elfCluster.Status.FailureDomains[0].Name).To(Equal("cluster1"))
+			Expect(elfCluster.Status.FailureDomains[1].Name).To(Equal("cluster2"))
 			Expect(logBuffer.String()).To(ContainSubstring("FailureDomains updated"))
 		})
 
@@ -418,7 +425,7 @@ var _ = Describe("ElfClusterReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ok).To(BeTrue())
 			Expect(elfCluster.Status.FailureDomains).To(HaveLen(1))
-			Expect(elfCluster.Status.FailureDomains).To(HaveKey("cluster1"))
+			Expect(elfCluster.Status.FailureDomains[0].Name).To(Equal("cluster1"))
 		})
 
 		It("should not log when FailureDomains not changed", func() {
@@ -426,9 +433,8 @@ var _ = Describe("ElfClusterReconciler", func() {
 			emt.Spec.Template.Spec.FailureDomains = []capev1.CloudFailureDomain{
 				{ComputeCluster: "cluster1"},
 			}
-			elfCluster.Status.FailureDomains = capiv1beta1.FailureDomains{
-				"cluster1": capiv1beta1.FailureDomainSpec{ControlPlane: true},
-			}
+			controlPlane := true
+			elfCluster.Status.FailureDomains = []capiv1.FailureDomain{{Name: "cluster1", ControlPlane: &controlPlane}}
 			kcp := fake.NewKCP()
 			kcp.Labels = map[string]string{capiv1.ClusterNameLabel: cluster.Name}
 			kcp.Spec.MachineTemplate.Spec.InfrastructureRef.Name = emt.Name

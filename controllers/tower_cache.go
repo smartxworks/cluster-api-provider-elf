@@ -24,14 +24,13 @@ import (
 
 	"github.com/smartxworks/cloudtower-go-sdk/v2/models"
 	"k8s.io/apimachinery/pkg/api/resource"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 )
 
 const (
@@ -65,10 +64,12 @@ func isELFScheduleVMErrorRecorded(ctx goctx.Context, machineCtx *context.Machine
 	defer lock.Unlock()
 
 	if insufficient, msg := isELFClusterMemoryInsufficient(machineCtx); insufficient {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForELFClusterWithSufficientMemoryReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForELFClusterWithSufficientMemoryReason, "")
 		return true, msg, nil
 	} else if insufficient, msg := isELFClusterStorageInsufficient(machineCtx); insufficient {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForELFClusterWithSufficientStorageReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForELFClusterWithSufficientStorageReason, "")
 		return true, msg, nil
 	}
 
@@ -78,7 +79,8 @@ func isELFScheduleVMErrorRecorded(ctx goctx.Context, machineCtx *context.Machine
 	}
 
 	if resource := getClusterResource(getKeyForDuplicatePlacementGroupError(placementGroupName)); resource != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition, capev1.WaitingForPlacementGroupPolicySatisfiedReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.VMProvisionedCondition,
+			capev1.WaitingForPlacementGroupPolicySatisfiedReason, "")
 
 		return true, "Not satisfy policy detected for the placement group " + placementGroupName, nil
 	}
