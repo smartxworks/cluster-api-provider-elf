@@ -24,10 +24,10 @@ import (
 	"github.com/pkg/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	conditions "sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	labelsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/labels"
 	typesutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/types"
 )
@@ -157,8 +157,8 @@ func GetNodeGroupName(machine *capiv1.Machine) string {
 
 // IsNodeHealthyConditionUnknown returns whether the node's healthy condition is unknown.
 func IsNodeHealthyConditionUnknown(machine *capiv1.Machine) bool {
-	if conditions.IsUnknown(machine, capiv1.MachineNodeHealthyCondition) &&
-		conditions.GetReason(machine, capiv1.MachineNodeHealthyCondition) == capiv1.NodeConditionsFailedV1Beta1Reason {
+	if capeconditions.IsUnknown(machine, capiv1.MachineNodeHealthyCondition) &&
+		capeconditions.GetReason(machine, capiv1.MachineNodeHealthyCondition) == capiv1.NodeConditionsFailedV1Beta1Reason {
 		return true
 	}
 

@@ -40,7 +40,7 @@ type ElfClusterSpec struct {
 	// StorageCluster defines the storage configuration used for VM disks.
 	// If unset, the compute cluster's storage is used.
 	// +optional
-	StorageCluster StorageCluster `json:"storageCluster,omitempty"`
+	StorageCluster StorageCluster `json:"storageCluster,omitempty,omitzero"`
 
 	// ClusterType is the type of the ELF cluster.
 	// If ClusterType is empty, it will be automatically set.
@@ -73,6 +73,17 @@ type ElfClusterStatus struct {
 	// Conditions defines current service state of the ElfCluster.
 	// +optional
 	Conditions capiv1beta1.Conditions `json:"conditions,omitempty"`
+
+	// V1Beta2 contains fields introduced in the v1beta2 API.
+	// +optional
+	V1Beta2 *ElfClusterV1Beta2Status `json:"v1beta2,omitempty"`
+}
+
+// ElfClusterV1Beta2Status contains fields introduced in the v1beta2 API.
+type ElfClusterV1Beta2Status struct {
+	// Conditions defines current service state of the ElfCluster.
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 //+kubebuilder:object:root=true

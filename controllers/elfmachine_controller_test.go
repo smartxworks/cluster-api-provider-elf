@@ -38,25 +38,22 @@ import (
 	controlplanev1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta2"
 	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
-	capierrors "sigs.k8s.io/cluster-api/api/deprecated/errors"
 	capiutil "sigs.k8s.io/cluster-api/util"
-	conditions "sigs.k8s.io/cluster-api/util/conditions"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/config"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
-	capeerrors "github.com/smartxworks/cluster-api-provider-elf/pkg/errors"
 	towerresources "github.com/smartxworks/cluster-api-provider-elf/pkg/resources"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service/mock_services"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 	labelsutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/labels"
 	machineutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/machine"
-	patchutil "github.com/smartxworks/cluster-api-provider-elf/pkg/util/patch"
 	"github.com/smartxworks/cluster-api-provider-elf/test/fake"
 	"github.com/smartxworks/cluster-api-provider-elf/test/helpers"
 )
@@ -95,7 +92,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		// mock
 		mockCtrl = gomock.NewController(GinkgoT())
 		mockVMService = mock_services.NewMockVMService(mockCtrl)
-		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+		mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 			return mockVMService, nil
 		}
 
@@ -118,6 +115,44 @@ var _ = Describe("ElfMachineReconciler", func() {
 	})
 
 	Context("Reconcile an ElfMachine", func() {
+		It("returns unexpected Cluster lookup errors", func() {
+			ctrlMgrCtx := fake.NewControllerManagerContext(elfMachine, machine, cluster)
+			fake.InitMachineOwnerReferences(ctx, ctrlMgrCtx, elfMachine, machine)
+			lookupErr := apierrors.NewServiceUnavailable("Cluster read unavailable")
+			ctrlMgrCtx.Client = interceptor.NewClient(ctrlMgrCtx.Client.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx goctx.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*capiv1.Cluster); ok {
+						return lookupErr
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
+
+			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(elfMachine)})
+
+			Expect(result).To(BeZero())
+			Expect(err).To(MatchError(lookupErr))
+		})
+
+		DescribeTable("waits when the Cluster is unavailable during lookup",
+			func(hasClusterLabel bool) {
+				if !hasClusterLabel {
+					delete(machine.Labels, capiv1.ClusterNameLabel)
+				}
+				ctrlMgrCtx := fake.NewControllerManagerContext(elfMachine, machine)
+				fake.InitMachineOwnerReferences(ctx, ctrlMgrCtx, elfMachine, machine)
+				reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
+
+				result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(elfMachine)})
+
+				Expect(result).To(BeZero())
+				Expect(err).NotTo(HaveOccurred())
+			},
+			Entry("without a Cluster label", false),
+			Entry("when the labeled Cluster does not exist", true),
+		)
+
 		It("should not error and not requeue the request without machine", func() {
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx}
@@ -137,12 +172,12 @@ var _ = Describe("ElfMachineReconciler", func() {
 			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: capiutil.ObjectKey(elfMachine)})
 			Expect(result).To(BeZero())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(logBuffer.String()).To(ContainSubstring("ElfMachine linked to a cluster that is paused"))
+			Expect(reconciler.Client.Get(ctx, capiutil.ObjectKey(elfMachine), elfMachine)).To(Succeed())
+			expectConditions(elfMachine, []conditionAssertion{{capiv1.PausedCondition, metav1.ConditionTrue, capiv1.PausedReason}})
 		})
 
 		It("should exit immediately on an error state", func() {
-			elfMachine.Status.FailureReason = ptr.To(capierrors.CreateMachineError)
-			elfMachine.Status.FailureMessage = ptr.To("Couldn't create machine")
+			capeconditions.SetFailure(elfMachine, "CreateMachineError", "Couldn't create machine")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 
@@ -156,13 +191,35 @@ var _ = Describe("ElfMachineReconciler", func() {
 		It("should add our finalizer to the machine", func() {
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
+			storedElfMachine := &capev1.ElfMachine{}
+			Expect(ctrlMgrCtx.Client.Get(ctx, capiutil.ObjectKey(elfMachine), storedElfMachine)).To(Succeed())
+			storedElfMachine.Finalizers = nil
+			Expect(ctrlMgrCtx.Client.Update(ctx, storedElfMachine)).To(Succeed())
 
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			elfMachineKey := capiutil.ObjectKey(elfMachine)
-			_, _ = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: elfMachineKey})
+			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: elfMachineKey})
+			Expect(result.RequeueAfter).NotTo(BeZero())
+			Expect(err).NotTo(HaveOccurred())
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Finalizers).To(ContainElement(capev1.MachineFinalizer))
+			Expect(capeconditions.Get(elfMachine, capiv1.ReadyCondition)).To(BeNil())
+		})
+
+		It("reports a pending hot update even when VMProvisioned is missing", func() {
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
+			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
+			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
+			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
+			key := capiutil.ObjectKey(elfMachine)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Client.Get(ctx, key, elfMachine)).To(Succeed())
+			expectConditions(elfMachine, []conditionAssertion{
+				{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason},
+			})
+			Expect(capeconditions.GetMessage(elfMachine, capiv1.ReadyCondition)).To(ContainSubstring(capev1.ExpandingVMDiskReason))
 		})
 
 		It("should exit immediately if cluster infra isn't ready", func() {
@@ -178,13 +235,14 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Cluster infrastructure is not ready yet"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForClusterInfrastructureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForClusterInfrastructureReason}})
 		})
 
 		It("should exit immediately if bootstrap data secret reference isn't available", func() {
 			ctrlutil.AddFinalizer(elfMachine, capev1.MachineFinalizer)
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 
@@ -195,7 +253,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for bootstrap data to be available"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForBootstrapDataReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForBootstrapDataReason}})
 		})
 
 		It("should wait cluster ControlPlaneInitialized true when create worker machine", func() {
@@ -212,7 +270,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the control plane to be initialized"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.WaitingForControlPlaneInitializedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.WaitingForControlPlaneInitializedReason}})
 		})
 
 		It("should not wait cluster ControlPlaneInitialized true when create master machine", func() {
@@ -229,7 +287,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for bootstrap data to be available"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForBootstrapDataReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForBootstrapDataReason}})
 		})
 
 		It("should requeue when node's healthy condition is unknown", func() {
@@ -247,7 +305,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 
 			logBuffer.Reset()
 			message := "The node's healthy condition is unknown, virtual machine may have been shut down, will reconcile"
-			conditions.Set(machine, metav1.Condition{Type: capiv1.MachineNodeHealthyCondition, Status: metav1.ConditionUnknown, Reason: capiv1.NodeConditionsFailedV1Beta1Reason, Message: "test"})
+			capeconditions.SetUnknown(machine, capiv1.MachineNodeHealthyCondition,
+				capiv1.NodeConditionsFailedV1Beta1Reason, "test")
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			reconciler = &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
@@ -256,7 +315,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(result.RequeueAfter).To(Equal(config.Cape.DefaultRequeueTimeout))
 			Expect(logBuffer.String()).To(ContainSubstring(message))
 
-			machine.Status.Conditions[0].LastTransitionTime = metav1.NewTime(time.Now().Add(-config.Task.VMPowerStatusCheckingDuration))
+			capeconditions.Get(machine, capiv1.MachineNodeHealthyCondition).LastTransitionTime = metav1.NewTime(time.Now().Add(-config.Task.VMPowerStatusCheckingDuration))
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			reconciler = &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
@@ -264,7 +323,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.IsZero()).To(BeTrue())
 
-			conditions.Set(machine, metav1.Condition{Type: capiv1.MachineNodeHealthyCondition, Status: metav1.ConditionUnknown, Reason: capiv1.NodeConditionsFailedV1Beta1Reason, Message: "test"})
+			capeconditions.SetUnknown(machine, capiv1.MachineNodeHealthyCondition,
+				capiv1.NodeConditionsFailedV1Beta1Reason, "test")
 			machine.Status.Deprecated = &capiv1.MachineDeprecatedStatus{V1Beta1: &capiv1.MachineV1Beta1DeprecatedStatus{}}
 			machine.Status.Deprecated.V1Beta1.FailureMessage = ptr.To("error")
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
@@ -274,7 +334,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(result.IsZero()).To(BeTrue())
 
-			conditions.Set(machine, metav1.Condition{Type: capiv1.MachineNodeHealthyCondition, Status: metav1.ConditionUnknown, Reason: capiv1.NodeConditionsFailedV1Beta1Reason, Message: "test"})
+			capeconditions.SetUnknown(machine, capiv1.MachineNodeHealthyCondition,
+				capiv1.NodeConditionsFailedV1Beta1Reason, "test")
 			machine.Status.Deprecated.V1Beta1.FailureMessage = nil
 			machine.DeletionTimestamp = &metav1.Time{Time: time.Now().UTC()}
 			ctrlMgrCtx = fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
@@ -311,7 +372,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 		var placementGroup *models.VMPlacementGroup
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 
 			placementGroup = fake.NewVMPlacementGroup([]string{fake.ID()})
@@ -331,7 +393,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).Should(HaveOccurred())
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.CloningFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.CloningFailedReason}})
 		})
 
 		It("should create a new VM if not exists", func() {
@@ -436,7 +498,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err.Error()).To(ContainSubstring("failed to reconcile VM"))
 			Expect(elfMachine.Status.VMRef).To(Equal(""))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.CloningFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.CloningFailedReason}})
 		})
 
 		It("should allow VM to be temporarily disconnected", func() {
@@ -511,8 +573,11 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			Expect(*elfMachine.Status.FailureReason).To(Equal(capeerrors.RemovedFromInfrastructureError))
-			Expect(*elfMachine.Status.FailureMessage).To(Equal(fmt.Sprintf("Unable to find VM by UUID %s. The VM was removed from infrastructure.", elfMachine.Status.VMRef)))
+			failure := capeconditions.Get(elfMachine, capev1.FailedCondition)
+			Expect(failure.Status).To(Equal(metav1.ConditionTrue))
+			Expect(failure.Reason).To(Equal(capev1.RemovedFromInfrastructureReason))
+			Expect(failure.Message).To(Equal(fmt.Sprintf("Unable to find VM by UUID %s. The VM was removed from infrastructure.", elfMachine.Status.VMRef)))
+			expectConditions(elfMachine, []conditionAssertion{{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason}})
 		})
 
 		It("should set ElfMachine to failure when VM was moved to the recycle bin", func() {
@@ -532,8 +597,11 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(result.RequeueAfter).To(BeZero())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			Expect(*elfMachine.Status.FailureReason).To(Equal(capeerrors.MovedToRecycleBinError))
-			Expect(*elfMachine.Status.FailureMessage).To(Equal(fmt.Sprintf("The VM %s was moved to the Tower recycle bin by users, so treat it as deleted.", *vm.LocalID)))
+			failure := capeconditions.Get(elfMachine, capev1.FailedCondition)
+			Expect(failure.Status).To(Equal(metav1.ConditionTrue))
+			Expect(failure.Reason).To(Equal(capev1.MovedToRecycleBinReason))
+			Expect(failure.Message).To(Equal(fmt.Sprintf("The VM %s was moved to the Tower recycle bin by users, so treat it as deleted.", *vm.LocalID)))
+			expectConditions(elfMachine, []conditionAssertion{{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason}})
 			Expect(elfMachine.HasVM()).To(BeFalse())
 		})
 
@@ -561,7 +629,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(""))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 		})
 
 		It("should set failure when task with cloud-init config error", func() {
@@ -590,8 +658,10 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(elfMachine.Status.VMRef).To(Equal(""))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
 			Expect(elfMachine.IsFailed()).To(BeTrue())
-			Expect(*elfMachine.Status.FailureReason).To(Equal(capeerrors.CloudInitConfigError))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			failure := capeconditions.Get(elfMachine, capev1.FailedCondition)
+			Expect(failure.Status).To(Equal(metav1.ConditionTrue))
+			Expect(failure.Reason).To(Equal(capev1.CloudInitConfigErrorReason))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 		})
 
 		It("should power on the VM after it is created", func() {
@@ -627,7 +697,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task2.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PoweringOnReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOnReason}})
 		})
 
 		It("should expand the disk before starting the virtual machine for the first time", func() {
@@ -688,7 +758,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.ID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 		})
 
 		It("should handle power on error", func() {
@@ -722,7 +792,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.PoweringOnFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOnFailedReason}})
 		})
 
 		It(" handle power on task failure", func() {
@@ -759,7 +829,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task2.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PoweringOnReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOnReason}})
 		})
 
 		It("should power off the VM when vm is in SUSPENDED status", func() {
@@ -793,7 +863,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task2.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PowerOffReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PowerOffReason}})
 		})
 
 		It("should handle power off error", func() {
@@ -825,7 +895,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.PoweringOffFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOffFailedReason}})
 		})
 	})
 
@@ -877,7 +947,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for VM to be powered on"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PoweringOnReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOnReason}})
 		})
 
 		It("should shut down the VM when configuration was modified and VM is running", func() {
@@ -896,7 +966,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("The VM configuration has been modified, shut down the VM first and then restore the VM configuration"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.ShuttingDownReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.ShuttingDownReason}})
 		})
 
 		It("should power off the VM when configuration was modified and shut down failed", func() {
@@ -905,7 +975,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			vm.Status = models.NewVMStatus(models.VMStatusRUNNING)
 			task := fake.NewTowerTask("")
 
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.VMProvisionedCondition, capev1.TaskFailureReason, capiv1beta1.ConditionSeverityInfo, "JOB_VM_SHUTDOWN_TIMEOUT")
+			capeconditions.SetFalse(elfMachine, capev1.VMProvisionedCondition,
+				capev1.TaskFailureReason, "JOB_VM_SHUTDOWN_TIMEOUT")
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
 			machineContext := newMachineContext(elfCluster, cluster, elfMachine, machine, mockVMService)
@@ -917,7 +988,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("The VM configuration has been modified, power off the VM first and then restore the VM configuration"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PowerOffReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PowerOffReason}})
 		})
 
 		It("should restore the VM configuration when configuration was modified", func() {
@@ -941,7 +1012,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("The VM configuration has been modified, and the VM is stopped, just restore the VM configuration to expected values"))
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for the VM to be updated"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.UpdatingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.UpdatingReason}})
 		})
 
 		It("should power off the VM configuration when configuration and VM is suspended", func() {
@@ -959,7 +1030,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			ok, err := reconciler.reconcileVMStatus(ctx, machineContext, vm)
 			Expect(ok).To(BeFalse())
 			Expect(err).NotTo(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PowerOffReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PowerOffReason}})
 		})
 
 		Context("powerOnVM", func() {
@@ -985,7 +1056,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 				err = reconciler.powerOnVM(ctx, machineContext, vm)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(logBuffer.String()).To(ContainSubstring("and the retry silence period passes, will try to power on the VM again"))
-				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.PoweringOnReason}})
+				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.PoweringOnReason}})
 				resetMemoryCache()
 
 				// GPU
@@ -1033,6 +1104,24 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(elfMachine.Status.HostServerRef).To(Equal(*host.ID))
 			Expect(elfMachine.Status.HostServerName).To(Equal(*host.Name))
 		})
+
+		DescribeTable("should report the VM's actual failure domain", func(clusterID *string, expected string) {
+			machine.Spec.FailureDomain = "requested-cluster"
+			elfMachine.Status.ComputeCluster = capev1.ComputeClusterStatus{ClusterID: "actual-cluster"}
+			vm.Cluster = &models.NestedCluster{ID: clusterID}
+			machineCtx := &context.MachineContext{
+				ElfCluster: elfCluster,
+				ElfMachine: elfMachine,
+				Machine:    machine,
+			}
+			reconciler := &ElfMachineReconciler{}
+			Expect(reconciler.reconcileHostAndZone(ctx, machineCtx, vm)).To(Succeed())
+			Expect(elfMachine.Status.FailureDomain).To(Equal(expected))
+		},
+			Entry("when the compute cluster is unchanged", ptr.To("actual-cluster"), "actual-cluster"),
+			Entry("when the VM moves", ptr.To("new-cluster"), "new-cluster"),
+			Entry("when Tower omits the cluster ID", nil, ""),
+		)
 
 		It("should update storage cluster status from the VM volume", func() {
 			elfCluster.Spec.ClusterType = capev1.ElfClusterTypeStandard
@@ -1219,7 +1308,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 	Context("Reconcile Join Placement Group", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 		})
 
@@ -1315,7 +1405,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for placement group task done"))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.JoiningPlacementGroupReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.JoiningPlacementGroupReason}})
 		})
 
 		It("should handle placement group error", func() {
@@ -1340,14 +1430,15 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).To(HaveOccurred())
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.JoiningPlacementGroupFailedReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("some error"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.JoiningPlacementGroupFailedReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("some error"))
 		})
 
 		Context("Reconcile Placement Group - Control Plane", func() {
 			BeforeEach(func() {
 				cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-				conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+				capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+					capiv1.ClusterControlPlaneInitializedReason)
 				machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 				fake.ToCPMachine(machine, kcp)
 				fake.ToCPMachine(elfMachine, kcp)
@@ -1370,7 +1461,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 				hostID, err := reconciler.preCheckPlacementGroup(ctx, machineContext)
 				Expect(err).To(MatchError(service.HostNotFound))
 				Expect(hostID).To(BeNil())
-				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForAvailableHostRequiredByPlacementGroupReason}})
+				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForAvailableHostRequiredByPlacementGroupReason}})
 			})
 
 			It("should not count a running VM host excluded by the VCFS datastore filter as available", func() {
@@ -1629,7 +1720,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 				Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
 				Expect(logBuffer.String()).To(ContainSubstring("Start migrating VM since KCP is not in rolling update process"))
 				Expect(logBuffer.String()).To(ContainSubstring("Waiting for the VM to be migrated from"))
-				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.JoiningPlacementGroupReason}})
+				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.JoiningPlacementGroupReason}})
 
 				logBuffer = new(bytes.Buffer)
 				klog.SetOutput(logBuffer)
@@ -1682,7 +1773,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 	Context("Pre Check Placement Group", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 			fake.ToCPMachine(machine, kcp)
 			fake.ToCPMachine(elfMachine, kcp)
@@ -1965,7 +2057,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 				Expect(err).To(BeZero())
 				Expect(hostID).To(BeNil())
 				Expect(logBuffer.String()).To(ContainSubstring("KCP is not in rolling update and not in scaling down, the placement group is full, so wait for enough available hosts"))
-				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForAvailableHostRequiredByPlacementGroupReason}})
+				expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForAvailableHostRequiredByPlacementGroupReason}})
 
 				elfMachine.Status.Conditions = nil
 				mockVMService.EXPECT().GetVMPlacementGroup(placementGroupName).Return(placementGroup, nil)
@@ -1994,11 +2086,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 				kcp.Spec.Replicas = ptr.To[int32](1)
 				kcp.Status.Replicas = ptr.To[int32](2)
 				kcp.Status.UpToDateReplicas = kcp.Status.Replicas
-				conditions.Set(kcp, metav1.Condition{
-					Type:   controlplanev1.KubeadmControlPlaneScalingDownCondition,
-					Status: metav1.ConditionTrue,
-					Reason: controlplanev1.KubeadmControlPlaneScalingDownReason,
-				})
+				capeconditions.SetTrue(kcp, controlplanev1.KubeadmControlPlaneScalingDownCondition,
+					controlplanev1.KubeadmControlPlaneScalingDownReason)
 				host := fake.NewTowerHost()
 				elfMachine1, machine1 := fake.NewMachineObjects(elfCluster, cluster)
 				fake.ToCPMachine(machine1, kcp)
@@ -2093,7 +2182,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			reconciler := &ElfMachineReconciler{}
 			err := reconciler.reconcileProviderID(ctx, machineCtx, vm)
 			Expect(err).To(BeZero())
-			Expect(*elfMachine.Spec.ProviderID).Should(Equal(machineutil.ConvertUUIDToProviderID(*vm.LocalID)))
+			Expect(elfMachine.Spec.ProviderID).Should(Equal(machineutil.ConvertUUIDToProviderID(*vm.LocalID)))
 		})
 	})
 
@@ -2124,7 +2213,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 					machineCtx: &context.MachineContext{
 						ElfMachine: &capev1.ElfMachine{
 							Spec: capev1.ElfMachineSpec{
-								ProviderID: ptr.To(otherProviderID),
+								ProviderID: otherProviderID,
 							},
 							Status: capev1.ElfMachineStatus{
 								VMRef: vmRef,
@@ -2138,7 +2227,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 					machineCtx: &context.MachineContext{
 						ElfMachine: &capev1.ElfMachine{
 							Spec: capev1.ElfMachineSpec{
-								ProviderID: ptr.To(""),
+								ProviderID: "",
 							},
 							Status: capev1.ElfMachineStatus{
 								VMRef: vmRef,
@@ -2181,7 +2270,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 	Context("Reconcile ElfMachine network", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 		})
 
@@ -2231,7 +2321,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			providerID := machineutil.ConvertUUIDToProviderID(*vm.LocalID)
 			vm.EntityAsyncStatus = nil
 			elfMachine.Status.VMRef = *vm.LocalID
-			Expect(elfMachine.Spec.ProviderID).To(BeNil())
+			Expect(elfMachine.Spec.ProviderID).To(BeEmpty())
 
 			k8sNode.Spec.ProviderID = providerID
 			Expect(testEnv.CreateAndWait(ctx, k8sNode)).To(Succeed())
@@ -2283,7 +2373,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			// k8s node IP is null, VM has one nic IP
@@ -2304,7 +2394,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			patchNodeAddresses([]corev1.NodeAddress{
@@ -2321,7 +2411,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			patchNodeAddresses([]corev1.NodeAddress{
@@ -2367,7 +2457,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			// k8s node IP is null, VM has one nic IP
@@ -2436,7 +2526,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			// k8s node IP is null, VM has two nic IP
@@ -2468,7 +2558,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			patchNodeAddresses([]corev1.NodeAddress{
@@ -2522,7 +2612,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			// k8s node IP is null, VM has two nic IP
@@ -2574,7 +2664,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(ok).To(BeFalse())
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(logBuffer.String()).To(ContainSubstring("VM network is not ready yet"))
-			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForNetworkAddressesReason}})
+			expectConditions(machineCtx.ElfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForNetworkAddressesReason}})
 			logBuffer.Reset()
 
 			patchNodeAddresses([]corev1.NodeAddress{
@@ -2674,24 +2764,30 @@ var _ = Describe("ElfMachineReconciler", func() {
 			}))
 			Expect(elfMachine.Status.Addresses).To(HaveLen(2))
 			Expect(elfMachine.Status.Addresses).To(ConsistOf(
-				capiv1beta1.MachineAddress{
-					Type:    capiv1beta1.MachineInternalIP,
+				capiv1.MachineAddress{
+					Type:    capiv1.MachineInternalIP,
 					Address: service.GetTowerString(nic0.IPAddress),
 				},
-				capiv1beta1.MachineAddress{
-					Type:    capiv1beta1.MachineInternalIP,
+				capiv1.MachineAddress{
+					Type:    capiv1.MachineInternalIP,
 					Address: service.GetTowerString(nic1.IPAddress),
 				},
 			))
-			Expect(elfMachine.Status.Ready).To(BeTrue())
-			expectConditions(elfMachine, []conditionAssertion{{conditionType: capev1.VMProvisionedCondition, status: corev1.ConditionTrue}})
+			Expect(elfMachine.Status.Initialization.Provisioned).To(HaveValue(BeTrue()))
+			Expect(capeconditions.Has(elfMachine, capev1.ResourcesHotUpdatedCondition)).To(BeFalse())
+			expectConditions(elfMachine, []conditionAssertion{
+				{capev1.VMProvisionedCondition, metav1.ConditionTrue, capev1.VMProvisionedReason},
+				{capev1.TowerAvailableCondition, metav1.ConditionTrue, capev1.TowerAvailableReason},
+				{capiv1.ReadyCondition, metav1.ConditionTrue, capiv1.ReadyReason},
+			})
 		})
 	})
 
 	Context("Delete an ElfMachine", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 			ctrlutil.AddFinalizer(elfMachine, capev1.MachineFinalizer)
 			elfMachine.DeletionTimestamp = &metav1.Time{Time: time.Now().UTC()}
@@ -2700,7 +2796,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should delete ElfMachine when tower is out of service and cluster need to force delete", func() {
-			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 				return mockVMService, errors.New("get vm service failed")
 			}
 			elfCluster.Annotations = map[string]string{
@@ -2721,7 +2817,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 		})
 
 		It("should delete ElfMachine failed when tower is out of service", func() {
-			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Tower, _ logr.Logger) (service.VMService, error) {
+			mockNewVMService = func(_ goctx.Context, _ client.Client, _ capev1.Cloud, _ logr.Logger) (service.VMService, error) {
 				return mockVMService, errors.New("get vm service failed")
 			}
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
@@ -2734,6 +2830,10 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Finalizers).To(ContainElement(capev1.MachineFinalizer))
+			expectConditions(elfMachine, []conditionAssertion{
+				{capev1.TowerAvailableCondition, metav1.ConditionFalse, capev1.TowerUnreachableReason},
+				{capiv1.ReadyCondition, metav1.ConditionFalse, capiv1.NotReadyReason},
+			})
 		})
 
 		It("should delete ElfMachine when vmRef is empty and VM not found", func() {
@@ -2797,7 +2897,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should remove vmRef when VM not found", func() {
@@ -2847,7 +2947,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for VM task done"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should handle task - failed", func() {
@@ -2875,8 +2975,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capiv1beta1.DeletionFailedReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("some error"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1beta1.DeletionFailedReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("some error"))
 		})
 
 		It("should power off when VM is powered on and shut down failed", func() {
@@ -2906,8 +3006,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("JOB_VM_SHUTDOWN_TIMEOUT"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("JOB_VM_SHUTDOWN_TIMEOUT"))
 		})
 
 		It("should power off when the VM which required vGPU devices is powered on and shut down failed", func() {
@@ -2937,8 +3037,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
-			Expect(conditionsv1beta1.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("JOB_VM_SHUTDOWN_TIMEOUT"))
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
+			Expect(capeconditions.GetMessage(elfMachine, capev1.VMProvisionedCondition)).To(Equal("JOB_VM_SHUTDOWN_TIMEOUT"))
 		})
 
 		It("should handle task - done", func() {
@@ -2965,7 +3065,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(""))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capiv1beta1.DeletionFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1beta1.DeletionFailedReason}})
 		})
 
 		It("should shut down when VM is powered on", func() {
@@ -2990,7 +3090,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should shutdown VM when the VM which required vGPU devices is powered on and cluster VMGracefulShutdown is false", func() {
@@ -3017,7 +3117,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should handle delete error", func() {
@@ -3042,7 +3142,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Destroying VM"))
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capiv1beta1.DeletionFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1beta1.DeletionFailedReason}})
 		})
 
 		It("should delete when VM is not running", func() {
@@ -3070,7 +3170,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should power off when VM is running and VMGracefulShutdown is false", func() {
@@ -3098,7 +3198,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should delete placement group when the deployment is deleted", func() {
@@ -3200,9 +3300,10 @@ var _ = Describe("ElfMachineReconciler", func() {
 			vm.Status = &status
 			task := fake.NewTowerTask("")
 			elfMachine.Status.VMRef = *vm.LocalID
-			Expect(elfMachine.Spec.ProviderID).To(BeNil())
+			Expect(elfMachine.Spec.ProviderID).To(BeEmpty())
 			cluster.Status.Initialization.ControlPlaneInitialized = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneAvailableCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneAvailableCondition,
+				capiv1.ClusterControlPlaneAvailableReason)
 
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			ctrlMgrCtx.Client = testEnv.Client
@@ -3245,7 +3346,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for VM to be deleted"))
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should skip deleting k8s node when providerID is unavailable", func() {
@@ -3313,7 +3414,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for VM to be deleted"))
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should not delete k8s node when control plane is not ready", func() {
@@ -3364,7 +3465,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(logBuffer.String()).To(ContainSubstring("Waiting for VM to be deleted"))
 			Expect(elfMachine.Status.VMRef).To(Equal(*vm.LocalID))
 			Expect(elfMachine.Status.TaskRef).To(Equal(*task.ID))
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capiv1.DeletingReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capiv1.DeletingReason}})
 		})
 
 		It("should handle error when delete k8s node failed", func() {
@@ -3374,9 +3475,10 @@ var _ = Describe("ElfMachineReconciler", func() {
 			status := models.VMStatusSTOPPED
 			vm.Status = &status
 			elfMachine.Status.VMRef = *vm.LocalID
-			elfMachine.Spec.ProviderID = ptr.To(providerID)
+			elfMachine.Spec.ProviderID = providerID
 			cluster.Status.Initialization.ControlPlaneInitialized = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneAvailableCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneAvailableCondition,
+				capiv1.ClusterControlPlaneAvailableReason)
 
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			ctrlMgrCtx.Client = testEnv.Client
@@ -3410,7 +3512,8 @@ var _ = Describe("ElfMachineReconciler", func() {
 	Context("Reconcile Placement Group", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 		})
 
@@ -3539,15 +3642,18 @@ var _ = Describe("ElfMachineReconciler", func() {
 	Context("Reconcile static IP allocation", func() {
 		BeforeEach(func() {
 			cluster.Status.Initialization.InfrastructureProvisioned = ptr.To(true)
-			conditions.Set(cluster, metav1.Condition{Type: capiv1.ClusterControlPlaneInitializedCondition, Status: metav1.ConditionTrue})
+			capeconditions.SetTrue(cluster, capiv1.ClusterControlPlaneInitializedCondition,
+				capiv1.ClusterControlPlaneInitializedReason)
 			machine.Spec.Bootstrap = capiv1.Bootstrap{DataSecretName: &secret.Name}
 		})
 
 		It("should wait for MachineFinalizer", func() {
 			ctrlMgrCtx := fake.NewControllerManagerContext(elfCluster, cluster, elfMachine, machine, secret, md)
 			fake.InitOwnerReferences(ctx, ctrlMgrCtx, elfCluster, cluster, elfMachine, machine)
-			originalElfMachine := elfMachine.DeepCopy()
-
+			storedElfMachine := &capev1.ElfMachine{}
+			Expect(ctrlMgrCtx.Client.Get(ctx, capiutil.ObjectKey(elfMachine), storedElfMachine)).To(Succeed())
+			storedElfMachine.Finalizers = nil
+			Expect(ctrlMgrCtx.Client.Update(ctx, storedElfMachine)).To(Succeed())
 			reconciler := &ElfMachineReconciler{ControllerManagerContext: ctrlMgrCtx, NewVMService: mockNewVMService}
 			elfMachineKey := capiutil.ObjectKey(elfMachine)
 			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: elfMachineKey})
@@ -3555,10 +3661,6 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).ShouldNot(HaveOccurred())
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
 			Expect(elfMachine.Finalizers).To(Equal([]string{capev1.MachineFinalizer}))
-
-			err = patchutil.AddFinalizerWithOptimisticLock(ctx, reconciler.Client, originalElfMachine, capev1.MachineFinalizer)
-			Expect(err).To(HaveOccurred())
-			Expect(apierrors.IsConflict(err)).To(BeTrue())
 		})
 
 		It("should wait for MachineStaticIPFinalizer", func() {
@@ -3625,7 +3727,7 @@ var _ = Describe("ElfMachineReconciler", func() {
 			Expect(err).Should(HaveOccurred())
 			elfMachine = &capev1.ElfMachine{}
 			Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.CloningFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.CloningFailedReason}})
 		})
 	})
 
@@ -3781,15 +3883,15 @@ var _ = Describe("ElfMachineReconciler", func() {
 			ok, err = reconciler.reconcileVMTask(ctx, machineContext, nil)
 			Expect(ok).Should(BeTrue())
 			Expect(err).ShouldNot(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 
 			elfMachine.Status.TaskRef = *task.ID
 			elfMachine.Status.Conditions = nil
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMDiskReason, "")
 			ok, err = reconciler.reconcileVMTask(ctx, machineContext, nil)
 			Expect(ok).Should(BeTrue())
 			Expect(err).ShouldNot(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMDiskFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMDiskFailedReason}})
 
 			// Edit VM CPU/Memory
 			task.Status = models.NewTaskStatus(models.TaskStatusFAILED)
@@ -3799,15 +3901,16 @@ var _ = Describe("ElfMachineReconciler", func() {
 			ok, err = reconciler.reconcileVMTask(ctx, machineContext, nil)
 			Expect(ok).Should(BeTrue())
 			Expect(err).ShouldNot(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.TaskFailureReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.TaskFailureReason}})
 
 			elfMachine.Status.TaskRef = *task.ID
 			elfMachine.Status.Conditions = nil
-			conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+			capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "")
 			ok, err = reconciler.reconcileVMTask(ctx, machineContext, nil)
 			Expect(ok).Should(BeTrue())
 			Expect(err).ShouldNot(HaveOccurred())
-			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityWarning, capev1.ExpandingVMComputeResourcesFailedReason}})
+			expectConditions(elfMachine, []conditionAssertion{{capev1.ResourcesHotUpdatedCondition, metav1.ConditionFalse, capev1.ExpandingVMComputeResourcesFailedReason}})
 
 			// GPU
 			gpuDeviceInfo := &service.GPUDeviceInfo{ID: "gpu", AllocatedCount: 0, AvailableCount: 1}
@@ -3848,6 +3951,44 @@ var _ = Describe("ElfMachineReconciler", func() {
 		AfterEach(func() {
 			Expect(testEnv.Delete(ctx, node)).To(Succeed())
 		})
+
+		DescribeTable("sets the Node topology zone",
+			func(failureDomains []capev1.CloudFailureDomain, requested, observed, expected string) {
+				machine.Spec.FailureDomain = requested
+				elfMachine.Spec.FailureDomains = failureDomains
+				elfMachine.Status.FailureDomain = observed
+				vm := fake.NewTowerVM()
+				node = &corev1.Node{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   elfMachine.Name,
+						Labels: map[string]string{corev1.LabelTopologyZone: "old-zone"},
+					},
+					Spec: corev1.NodeSpec{ProviderID: machineutil.ConvertUUIDToProviderID(*vm.LocalID)},
+				}
+				Expect(testEnv.CreateAndWait(ctx, node)).To(Succeed())
+				Expect(helpers.CreateKubeConfigSecret(testEnv, cluster.Namespace, cluster.Name)).To(Succeed())
+				DeferCleanup(helpers.DeleteKubeConfigSecret, testEnv, cluster.Namespace, cluster.Name)
+				Expect(helpers.EnsureClusterForClusterCacheTest(ctx, testEnv, cluster, clusterCache)).To(Succeed())
+				DeferCleanup(testEnv.Delete, ctx, cluster)
+
+				reconciler := &ElfMachineReconciler{ClusterCache: clusterCache}
+				machineContext := &context.MachineContext{Cluster: cluster, Machine: machine, ElfCluster: elfCluster, ElfMachine: elfMachine}
+				Expect(reconciler.reconcileNode(ctx, machineContext, vm)).To(Succeed())
+				Eventually(func(g Gomega) {
+					g.Expect(testEnv.Get(ctx, client.ObjectKeyFromObject(node), node)).To(Succeed())
+					if expected == "" {
+						g.Expect(node.Labels).NotTo(HaveKey(corev1.LabelTopologyZone))
+					} else {
+						g.Expect(node.Labels).To(HaveKeyWithValue(corev1.LabelTopologyZone, expected))
+					}
+				}, timeout).Should(Succeed())
+			},
+			Entry("from observed placement after a VM moves",
+				[]capev1.CloudFailureDomain{{ComputeCluster: "requested"}, {ComputeCluster: "observed"}}, "requested", "observed", "observed"),
+			Entry("from the request before placement is observed",
+				[]capev1.CloudFailureDomain{{ComputeCluster: "requested"}}, "requested", "", "requested"),
+			Entry("without a zone in single-cluster mode", nil, "", "observed", ""),
+		)
 
 		It("should set providerID and labels for node", func() {
 			elfMachine.Spec.GPUDevices = []capev1.GPUPassthroughDeviceSpec{{Model: "H100"}}
@@ -4322,5 +4463,5 @@ func waitStaticIPAllocationSpec(mockNewVMService service.NewVMServiceFunc,
 	Expect(logBuffer.String()).To(ContainSubstring("VM is waiting for static ip to be available"))
 	elfMachine = &capev1.ElfMachine{}
 	Expect(reconciler.Client.Get(ctx, elfMachineKey, elfMachine)).To(Succeed())
-	expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, corev1.ConditionFalse, capiv1beta1.ConditionSeverityInfo, capev1.WaitingForStaticIPAllocationReason}})
+	expectConditions(elfMachine, []conditionAssertion{{capev1.VMProvisionedCondition, metav1.ConditionFalse, capev1.WaitingForStaticIPAllocationReason}})
 }

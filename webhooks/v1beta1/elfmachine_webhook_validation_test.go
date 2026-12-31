@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package webhooks
+package v1beta1
 
 import (
 	"fmt"
@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
 )
 
 func TestElfMachineValidatorValidateUpdate(t *testing.T) {
@@ -38,11 +38,11 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	tests := make([]elfMachineTestCase, 0, 8)
 	scheme := newScheme(g)
 
-	elfMachineTemplate := &capev1.ElfMachineTemplate{
+	elfMachineTemplate := &capev1beta1.ElfMachineTemplate{
 		ObjectMeta: metav1.ObjectMeta{Name: "test"},
-		Spec: capev1.ElfMachineTemplateSpec{
-			Template: capev1.ElfMachineTemplateResource{
-				Spec: capev1.ElfMachineSpec{
+		Spec: capev1beta1.ElfMachineTemplateSpec{
+			Template: capev1beta1.ElfMachineTemplateResource{
+				Spec: capev1beta1.ElfMachineSpec{
 					DiskGiB:   1,
 					NumCPUs:   1,
 					MemoryMiB: 1,
@@ -53,13 +53,13 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 
 	tests = append(tests, elfMachineTestCase{
 		Name: "Cannot reduce disk capacity",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB: 2,
 			},
 		},
-		EM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		EM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB: 1,
 			},
 		},
@@ -69,13 +69,13 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "Cannot reduce vcpu capacity",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCPUs: 2,
 			},
 		},
-		EM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		EM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCPUs: 1,
 			},
 		},
@@ -85,13 +85,13 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "Cannot reduce memory capacity",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				MemoryMiB: 2,
 			},
 		},
-		EM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		EM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				MemoryMiB: 1,
 			},
 		},
@@ -101,13 +101,13 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "Can update the default numCoresPerSocket",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCoresPerSocket: 0,
 			},
 		},
-		EM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		EM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCoresPerSocket: 1,
 			},
 		},
@@ -115,13 +115,13 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "Cannot update numCoresPerSocket",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCoresPerSocket: 1,
 			},
 		},
-		EM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		EM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				NumCoresPerSocket: 2,
 			},
 		},
@@ -132,20 +132,20 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 
 	tests = append(tests, elfMachineTestCase{
 		Name: "Disk cannot be modified directly",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   1,
 				NumCPUs:   1,
 				MemoryMiB: 1,
 			},
 		},
-		EM: &capev1.ElfMachine{
+		EM: &capev1beta1.ElfMachine{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					capiv1.TemplateClonedFromNameAnnotation: elfMachineTemplate.Name,
 				},
 			},
-			Spec: capev1.ElfMachineSpec{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   2,
 				NumCPUs:   1,
 				MemoryMiB: 1,
@@ -158,20 +158,20 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "vcpu cannot be modified directly",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   1,
 				NumCPUs:   1,
 				MemoryMiB: 1,
 			},
 		},
-		EM: &capev1.ElfMachine{
+		EM: &capev1beta1.ElfMachine{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					capiv1.TemplateClonedFromNameAnnotation: elfMachineTemplate.Name,
 				},
 			},
-			Spec: capev1.ElfMachineSpec{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   1,
 				NumCPUs:   2,
 				MemoryMiB: 1,
@@ -184,20 +184,20 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 	})
 	tests = append(tests, elfMachineTestCase{
 		Name: "memory cannot be modified directly",
-		OldEM: &capev1.ElfMachine{
-			Spec: capev1.ElfMachineSpec{
+		OldEM: &capev1beta1.ElfMachine{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   1,
 				NumCPUs:   1,
 				MemoryMiB: 1,
 			},
 		},
-		EM: &capev1.ElfMachine{
+		EM: &capev1beta1.ElfMachine{
 			ObjectMeta: metav1.ObjectMeta{
 				Annotations: map[string]string{
 					capiv1.TemplateClonedFromNameAnnotation: elfMachineTemplate.Name,
 				},
 			},
-			Spec: capev1.ElfMachineSpec{
+			Spec: capev1beta1.ElfMachineSpec{
 				DiskGiB:   1,
 				NumCPUs:   1,
 				MemoryMiB: 2,
@@ -223,7 +223,7 @@ func TestElfMachineValidatorValidateUpdate(t *testing.T) {
 
 func newScheme(g Gomega) *runtime.Scheme {
 	scheme := runtime.NewScheme()
-	g.Expect(capev1.AddToScheme(scheme)).To(Succeed())
+	g.Expect(capev1beta1.AddToScheme(scheme)).To(Succeed())
 
 	return scheme
 }
@@ -252,8 +252,8 @@ func expectElfMachineTestCase(g Gomega, tc elfMachineTestCase, err error) {
 
 type elfMachineTestCase struct {
 	Name  string
-	EM    *capev1.ElfMachine
-	OldEM *capev1.ElfMachine
+	EM    *capev1beta1.ElfMachine
+	OldEM *capev1beta1.ElfMachine
 	Objs  []client.Object
 	Errs  field.ErrorList
 }

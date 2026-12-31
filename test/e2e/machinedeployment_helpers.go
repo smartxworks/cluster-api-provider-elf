@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1beta1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
 )
 
 // UpgradeMachineDeploymentsAndWaitInput is the input type for UpgradeMachineDeploymentsAndWait.
@@ -57,7 +57,7 @@ func UpgradeMachineDeploymentsAndWait(ctx context.Context, input UpgradeMachineD
 		Logf("Patching the new kubernetes version to Machine Deployment %s/%s", deployment.Namespace, deployment.Name)
 		// Retrieve infra object
 		infraRef := deployment.Spec.Template.Spec.InfrastructureRef
-		var elfMachineTemplate capev1.ElfMachineTemplate
+		var elfMachineTemplate capev1beta1.ElfMachineTemplate
 		Expect(mgmtClient.Get(ctx, client.ObjectKey{
 			Namespace: input.Cluster.Namespace,
 			Name:      infraRef.Name,
@@ -69,7 +69,7 @@ func UpgradeMachineDeploymentsAndWait(ctx context.Context, input UpgradeMachineD
 		elfMachineTemplateData, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&elfMachineTemplate)
 		Expect(err).NotTo(HaveOccurred())
 		infraObj := &unstructured.Unstructured{Object: elfMachineTemplateData}
-		infraObj.SetGroupVersionKind(capev1.GroupVersion.WithKind("ElfMachineTemplate"))
+		infraObj.SetGroupVersionKind(capev1beta1.GroupVersion.WithKind("ElfMachineTemplate"))
 
 		// Creates a new infra object
 		newInfraObj := infraObj
