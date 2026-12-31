@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package webhooks
+package v1beta2
 
 import (
 	goctx "context"
@@ -25,7 +25,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 )
 
 // Error messages.
@@ -45,7 +45,7 @@ func (v *ElfMachineTemplateValidator) SetupWebhookWithManager(mgr ctrl.Manager) 
 		Complete()
 }
 
-//+kubebuilder:webhook:path=/validate-infrastructure-cluster-x-k8s-io-v1beta1-elfmachinetemplate,mutating=false,failurePolicy=fail,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachinetemplates,verbs=create;update,versions=v1beta1,name=validation.elfmachinetemplate.infrastructure.x-k8s.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:path=/validate-infrastructure-cluster-x-k8s-io-v1beta2-elfmachinetemplate,mutating=false,failurePolicy=fail,matchPolicy=Exact,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=elfmachinetemplates,verbs=create;update,versions=v1beta2,name=validation.elfmachinetemplate.v1beta2.infrastructure.x-k8s.io,admissionReviewVersions=v1
 
 // ElfMachineTemplateValidator implements a validation webhook for ElfMachineTemplate.
 type ElfMachineTemplateValidator struct{}

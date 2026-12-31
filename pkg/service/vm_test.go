@@ -26,7 +26,7 @@ import (
 	"github.com/smartxworks/cloudtower-go-sdk/v2/models"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 )
 
 type hostQueryClient struct {
@@ -156,7 +156,7 @@ func newTestCreateVMFromTemplateParams(t *testing.T, clusterType capev1.ElfClust
 	elfCluster := &capev1.ElfCluster{
 		Spec: capev1.ElfClusterSpec{
 			ClusterType: clusterType,
-			Tower:       capev1.Tower{TowerClientConfig: capev1.TowerClientConfig{Server: "tower.example.com"}},
+			Cloud:       capev1.Cloud{},
 		},
 	}
 	elfMachine := &capev1.ElfMachine{

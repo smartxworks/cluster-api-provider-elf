@@ -25,16 +25,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
-	capiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	capiremote "sigs.k8s.io/cluster-api/controllers/remote"
-	conditionsv1beta1 "sigs.k8s.io/cluster-api/util/deprecated/v1beta1/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta1"
+	capev1 "github.com/smartxworks/cluster-api-provider-elf/api/v1beta2"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/context"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/hostagent"
 	"github.com/smartxworks/cluster-api-provider-elf/pkg/service"
+	capeconditions "github.com/smartxworks/cluster-api-provider-elf/pkg/util/conditions"
 )
 
 func (r *ElfMachineReconciler) reconcileVMResources(ctx goctx.Context, machineCtx *context.MachineContext, vm *models.VM) (bool, error) {
@@ -62,8 +61,9 @@ func (r *ElfMachineReconciler) reconcileVMResources(ctx goctx.Context, machineCt
 		return ok, err
 	}
 
-	if conditionsv1beta1.IsFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition) {
-		conditionsv1beta1.MarkTrue(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	if capeconditions.IsFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition) {
+		capeconditions.SetTrue(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.ResourcesHotUpdatedReason)
 	}
 
 	return true, nil
@@ -72,7 +72,7 @@ func (r *ElfMachineReconciler) reconcileVMResources(ctx goctx.Context, machineCt
 // reconcieVMVolume ensures that the vm disk size is as expected.
 //
 // The conditionType param: VMProvisionedCondition/ResourcesHotUpdatedCondition.
-func (r *ElfMachineReconciler) reconcieVMVolume(ctx goctx.Context, machineCtx *context.MachineContext, vm *models.VM, conditionType capiv1beta1.ConditionType) (bool, error) {
+func (r *ElfMachineReconciler) reconcieVMVolume(ctx goctx.Context, machineCtx *context.MachineContext, vm *models.VM, conditionType string) (bool, error) {
 	// If the capacity is 0, it means that the disk size has not changed and returns directly.
 	if machineCtx.ElfMachine.Spec.DiskGiB == 0 {
 		return true, nil
@@ -111,13 +111,13 @@ func (r *ElfMachineReconciler) reconcieVMVolume(ctx goctx.Context, machineCtx *c
 }
 
 // resizeVMVolume sets the volume to the specified size.
-func (r *ElfMachineReconciler) resizeVMVolume(ctx goctx.Context, machineCtx *context.MachineContext, vmVolume *models.VMVolume, diskSize int64, conditionType capiv1beta1.ConditionType) error {
+func (r *ElfMachineReconciler) resizeVMVolume(ctx goctx.Context, machineCtx *context.MachineContext, vmVolume *models.VMVolume, diskSize int64, conditionType string) error {
 	log := ctrl.LoggerFrom(ctx)
 
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, conditionType)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, conditionType)
 	if reason == "" ||
 		(reason != capev1.ExpandingVMDiskReason && reason != capev1.ExpandingVMDiskFailedReason) {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, conditionType, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, conditionType, capev1.ExpandingVMDiskReason, "")
 
 		// Save the conditionType first, and then expand the disk capacity.
 		// This prevents the disk expansion from succeeding but failing to save the
@@ -127,7 +127,8 @@ func (r *ElfMachineReconciler) resizeVMVolume(ctx goctx.Context, machineCtx *con
 
 	if insufficient, message := isELFClusterStorageInsufficient(machineCtx); insufficient {
 		if canRetry := canRetryStorageAllocation(machineCtx); !canRetry {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, conditionType, capev1.ExpandingVMDiskReason, capiv1beta1.ConditionSeverityInfo, "Waiting for the ELF cluster with sufficient storage")
+			capeconditions.SetFalse(machineCtx.ElfMachine, conditionType,
+				capev1.ExpandingVMDiskReason, "Waiting for the ELF cluster with sufficient storage")
 			log.V(1).Info(message + ", skip updating VM volume size")
 			return nil
 		}
@@ -143,7 +144,8 @@ func (r *ElfMachineReconciler) resizeVMVolume(ctx goctx.Context, machineCtx *con
 
 	withTaskVMVolume, err := machineCtx.VMService.ResizeVMVolume(*vmVolume.ID, diskSize)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, conditionType, capev1.ExpandingVMDiskFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, conditionType,
+			capev1.ExpandingVMDiskFailedReason, err.Error())
 
 		return errors.Wrapf(err, "failed to trigger expand size from %d to %d for vm volume %s/%s", *vmVolume.Size, diskSize, *vmVolume.ID, *vmVolume.Name)
 	}
@@ -157,7 +159,7 @@ func (r *ElfMachineReconciler) resizeVMVolume(ctx goctx.Context, machineCtx *con
 
 // expandVMRootPartition adds new disk capacity to root partition.
 func (r *ElfMachineReconciler) expandVMRootPartition(ctx goctx.Context, machineCtx *context.MachineContext) (bool, error) {
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" {
 		return true, nil
 	} else if reason != capev1.ExpandingVMDiskReason &&
@@ -168,7 +170,8 @@ func (r *ElfMachineReconciler) expandVMRootPartition(ctx goctx.Context, machineC
 	}
 
 	if reason != capev1.ExpandingRootPartitionFailedReason {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingRootPartitionReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.ExpandingRootPartitionReason, "")
 	}
 
 	return r.reconcileHostJob(ctx, machineCtx, hostagent.HostAgentJobTypeExpandRootPartition, nil)
@@ -184,10 +187,11 @@ func (r *ElfMachineReconciler) reconcileVMCPUAndMemory(ctx goctx.Context, machin
 		return true, nil
 	}
 
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" ||
 		(reason != capev1.ExpandingVMComputeResourcesReason && reason != capev1.ExpandingVMComputeResourcesFailedReason) {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.ExpandingVMComputeResourcesReason, "")
 
 		// Save the condition first, and then expand the resources capacity.
 		// This prevents the resources expansion from succeeding but failing to save the
@@ -199,7 +203,8 @@ func (r *ElfMachineReconciler) reconcileVMCPUAndMemory(ctx goctx.Context, machin
 
 	if insufficient, message := isELFClusterMemoryInsufficient(machineCtx); insufficient {
 		if canRetry := canRetryMemoryAllocation(machineCtx); !canRetry {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesReason, capiv1beta1.ConditionSeverityInfo, "Waiting for the ELF cluster with sufficient memory")
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.ExpandingVMComputeResourcesReason, "Waiting for the ELF cluster with sufficient memory")
 			log.V(1).Info(message + ", skip updating VM CPU and memory")
 			return false, nil
 		}
@@ -215,7 +220,8 @@ func (r *ElfMachineReconciler) reconcileVMCPUAndMemory(ctx goctx.Context, machin
 
 	withTaskVM, err := machineCtx.VMService.UpdateVM(vm, machineCtx.ElfMachine)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.ExpandingVMComputeResourcesFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.ExpandingVMComputeResourcesFailedReason, err.Error())
 
 		return false, errors.Wrapf(err, "failed to trigger update CPU and memory for VM %s", *vm.Name)
 	}
@@ -228,7 +234,7 @@ func (r *ElfMachineReconciler) reconcileVMCPUAndMemory(ctx goctx.Context, machin
 }
 
 func (r *ElfMachineReconciler) restartKubelet(ctx goctx.Context, machineCtx *context.MachineContext) (bool, error) {
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" {
 		return true, nil
 	} else if reason != capev1.ExpandingVMComputeResourcesReason &&
@@ -239,7 +245,8 @@ func (r *ElfMachineReconciler) restartKubelet(ctx goctx.Context, machineCtx *con
 	}
 
 	if reason != capev1.RestartingKubeletFailedReason {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.RestartingKubeletReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.RestartingKubeletReason, "")
 	}
 
 	return r.reconcileHostJob(ctx, machineCtx, hostagent.HostAgentJobTypeRestartKubelet, nil)
@@ -248,29 +255,31 @@ func (r *ElfMachineReconciler) restartKubelet(ctx goctx.Context, machineCtx *con
 // reconcileNodeCPU verifies guest CPU capacity after the hot update and kubelet restart.
 func (r *ElfMachineReconciler) reconcileNodeCPU(ctx goctx.Context, machineCtx *context.MachineContext) (bool, error) {
 	elfMachine := machineCtx.ElfMachine
-	reason := conditionsv1beta1.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(elfMachine, capev1.ResourcesHotUpdatedCondition)
 	if elfMachine.Spec.NumCPUs == 0 ||
 		(reason != capev1.RestartingKubeletReason && reason != capev1.WaitingForNodeCPUReadyReason) {
 		return true, nil
 	}
 
 	if !machineCtx.Machine.Status.NodeRef.IsDefined() {
-		conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNodeCPUReadyReason,
-			capiv1beta1.ConditionSeverityInfo, "Waiting for NodeRef to check CPU capacity")
+		capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.WaitingForNodeCPUReadyReason, "Waiting for NodeRef to check CPU capacity")
 		return false, nil
 	}
 
 	kubeClient, err := capiremote.NewClusterClient(ctx, "", r.Client, client.ObjectKeyFromObject(machineCtx.Cluster))
 	if err != nil {
-		conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNodeCPUReadyReason,
-			capiv1beta1.ConditionSeverityWarning, "Failed to create workload cluster client to check Node CPU: %s", err.Error())
+		capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.WaitingForNodeCPUReadyReason,
+			"Failed to create workload cluster client to check Node CPU: "+err.Error())
 		return false, err
 	}
 
 	node := &corev1.Node{}
 	if err := kubeClient.Get(ctx, client.ObjectKey{Name: machineCtx.Machine.Status.NodeRef.Name}, node); err != nil {
-		conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNodeCPUReadyReason,
-			capiv1beta1.ConditionSeverityWarning, "Failed to get Node %s to check CPU capacity: %s", machineCtx.Machine.Status.NodeRef.Name, err.Error())
+		capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.WaitingForNodeCPUReadyReason,
+			fmt.Sprintf("Failed to get Node %s to check CPU capacity: %s", machineCtx.Machine.Status.NodeRef.Name, err.Error()))
 		return false, err
 	}
 
@@ -282,8 +291,9 @@ func (r *ElfMachineReconciler) reconcileNodeCPU(ctx goctx.Context, machineCtx *c
 		if ok {
 			observedCPU = cpu.String()
 		}
-		conditionsv1beta1.MarkFalse(elfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNodeCPUReadyReason,
-			capiv1beta1.ConditionSeverityInfo, "Node CPU is below ElfMachine: expected %d, observed %s", elfMachine.Spec.NumCPUs, observedCPU)
+		capeconditions.SetFalse(elfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.WaitingForNodeCPUReadyReason,
+			fmt.Sprintf("Node CPU is below ElfMachine: expected %d, observed %s", elfMachine.Spec.NumCPUs, observedCPU))
 		ctrl.LoggerFrom(ctx).V(2).Info("Waiting for Node CPU capacity after hot expansion", "node", node.Name,
 			"expectedCPU", elfMachine.Spec.NumCPUs, "observedCPU", observedCPU)
 		return false, nil
@@ -315,25 +325,29 @@ func (r *ElfMachineReconciler) reconcileHostJob(ctx goctx.Context, machineCtx *c
 
 	kubeClient, err := capiremote.NewClusterClient(ctx, "", r.Client, client.ObjectKey{Namespace: machineCtx.Cluster.Namespace, Name: machineCtx.Cluster.Name})
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, failReason, capiv1beta1.ConditionSeverityWarning, "failed to create kubeClient: %s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			failReason, "failed to create kubeClient: "+err.Error())
 		return false, err
 	}
 
 	agentJob, err := hostagent.GetHostJob(ctx, kubeClient, machineCtx.ElfMachine.Namespace, hostagent.GetJobName(machineCtx.ElfMachine, jobType, macTypes))
 	if err != nil && !apierrors.IsNotFound(err) {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, failReason, capiv1beta1.ConditionSeverityWarning, "failed to get HostOperationJob: %s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			failReason, "failed to get HostOperationJob: "+err.Error())
 		return false, err
 	}
 
 	if agentJob == nil {
 		agentJob, err = hostagent.GenerateJob(ctx, r.Client, machineCtx.ElfMachine, jobType, macTypes, nodeName)
 		if err != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, failReason, capiv1beta1.ConditionSeverityWarning, "failed to generate host agent job: %s", err.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				failReason, "failed to generate host agent job: "+err.Error())
 			return false, err
 		}
 
 		if err = kubeClient.Create(ctx, agentJob); err != nil {
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, failReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				failReason, err.Error())
 			return false, err
 		}
 
@@ -346,7 +360,8 @@ func (r *ElfMachineReconciler) reconcileHostJob(ctx goctx.Context, machineCtx *c
 	case agentv1.PhaseSucceeded:
 		log.Info("HostJob succeeded", "hostAgentJob", agentJob.Name)
 	case agentv1.PhaseFailed:
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, failReason, capiv1beta1.ConditionSeverityWarning, "%s", agentJob.Status.FailureMessage)
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			failReason, agentJob.Status.FailureMessage)
 		log.Info("HostJob failed, will try again after three minutes", "hostAgentJob", agentJob.Name, "failureMessage", agentJob.Status.FailureMessage)
 
 		lastExecutionTime := agentJob.Status.LastExecutionTime
@@ -394,7 +409,7 @@ func (r *ElfMachineReconciler) reconcieVMNetworkDevices(ctx goctx.Context, machi
 		return ok, err
 	}
 
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" {
 		return true, nil
 	} else if reason != capev1.AddingVMNetworkDeviceReason &&
@@ -414,7 +429,8 @@ func (r *ElfMachineReconciler) reconcieVMNetworkDevices(ctx goctx.Context, machi
 
 		if service.GetTowerString(vmNics[i].IPAddress) == "" {
 			message := fmt.Sprintf("waiting for the vm network device %d ready", i)
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNetworkAddressesReason, capiv1beta1.ConditionSeverityInfo, "%s", message)
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.WaitingForNetworkAddressesReason, message)
 			log.V(1).Info(message)
 
 			return false, nil
@@ -447,10 +463,11 @@ func (r *ElfMachineReconciler) reconcileVMNics(ctx goctx.Context, machineCtx *co
 		log.V(1).Info("Set network status for adding new nics", "network", machineCtx.ElfMachine.Status.Network)
 	}
 
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" ||
 		(reason != capev1.AddingVMNetworkDeviceReason && reason != capev1.AddingVMNetworkDeviceFailedReason) {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.AddingVMNetworkDeviceReason, "")
 		log.V(1).Info(fmt.Sprintf("Set %s with %s", capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason))
 
 		return false, nil
@@ -483,13 +500,15 @@ func (r *ElfMachineReconciler) reconcileVMNics(ctx goctx.Context, machineCtx *co
 
 	withTaskVM, err := machineCtx.VMService.AddVMNics(*vm.ID, newNics)
 	if err != nil {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", err.Error())
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.AddingVMNetworkDeviceFailedReason, err.Error())
 
 		return false, errors.Wrapf(err, "failed to trigger add new nics to vm")
 	}
 
 	if reason == capev1.AddingVMNetworkDeviceFailedReason {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.AddingVMNetworkDeviceReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.AddingVMNetworkDeviceReason, "")
 	}
 
 	machineCtx.ElfMachine.SetTask(*withTaskVM.TaskID)
@@ -501,7 +520,7 @@ func (r *ElfMachineReconciler) reconcileVMNics(ctx goctx.Context, machineCtx *co
 
 // setVMNetworkDeviceConfig sets the vm network nics configuration.
 func (r *ElfMachineReconciler) setVMNetworkDeviceConfig(ctx goctx.Context, machineCtx *context.MachineContext, vmNics []*models.VMNic) (bool, error) {
-	reason := conditionsv1beta1.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
+	reason := capeconditions.GetReason(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition)
 	if reason == "" {
 		return true, nil
 	} else if reason != capev1.AddingVMNetworkDeviceReason &&
@@ -529,7 +548,8 @@ func (r *ElfMachineReconciler) setVMNetworkDeviceConfig(ctx goctx.Context, machi
 		return true, nil
 	} else if deviceCount != vmNicCount {
 		message := "The expected number of network devices is not equal to the number of vm nics"
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.SettingVMNetworkDeviceConfigFailedReason, capiv1beta1.ConditionSeverityWarning, "%s", message)
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.SettingVMNetworkDeviceConfigFailedReason, message)
 		log.V(1).Info(message, "expectedDevices", machineCtx.ElfMachine.Spec.Network.Devices, "currentNics", formatNics(vmNics))
 
 		return false, nil
@@ -541,7 +561,8 @@ func (r *ElfMachineReconciler) setVMNetworkDeviceConfig(ctx goctx.Context, machi
 	for i := len(nics) - toConfigNicCount; i >= 0 && i < len(nics); i++ {
 		if service.GetTowerString(nics[i].MacAddress) == "" {
 			message := fmt.Sprintf("Waiting for the vm network device %d mac address", i+1)
-			conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.WaitingForNetworkMacAddressReason, capiv1beta1.ConditionSeverityInfo, "%s", message)
+			capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+				capev1.WaitingForNetworkMacAddressReason, message)
 			log.V(1).Info(message)
 
 			return false, nil
@@ -554,7 +575,8 @@ func (r *ElfMachineReconciler) setVMNetworkDeviceConfig(ctx goctx.Context, machi
 	}
 
 	if reason != capev1.SettingVMNetworkDeviceConfigFailedReason {
-		conditionsv1beta1.MarkFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition, capev1.SettingVMNetworkDeviceConfigReason, capiv1beta1.ConditionSeverityInfo, "")
+		capeconditions.SetFalse(machineCtx.ElfMachine, capev1.ResourcesHotUpdatedCondition,
+			capev1.SettingVMNetworkDeviceConfigReason, "")
 	}
 
 	return r.reconcileHostJob(ctx, machineCtx, hostagent.HostAgentJobTypeSetNetworkDeviceConfig, macTypes)
